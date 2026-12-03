@@ -3,6 +3,7 @@
 **Breaking Interconnect, DVFS, and Routing Walls for Distributed LLM Inference on Commodity Apple Silicon Clusters**
 
 [![arXiv](https://img.shields.io/badge/arXiv-2612.03838-b31b1b.svg)](https://arxiv.org/abs/2612.03838)
+[![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24770264.svg)](https://doi.org/10.5281/zenodo.24770264)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 MiniMesh is a distributed MLX inference runtime and benchmark suite co-designed for commodity unified-memory Apple Silicon clusters (7 × 16 GiB Apple M4 Mac minis). It pairs a 100% 1-hop dual-fabric **1 Draft + (TP=2 × PP=3)** ring topology with **Single-Pass Snapshot Rollback (SSR)** for hybrid linear/full-attention speculative verification, **decode-only GPU keep-warm**, and live OS-aware UMA admission control (`MemoryGovernor`).
@@ -45,7 +46,7 @@ minimesh-public/
 └── tests/                         # 296-test regression suite (CPU localhost + Apple Silicon MLX)
 ```
 
-> **Frozen Experimental Artifacts (Zenodo):** The 285 SHA-256-verified raw JSON measurements, `macmon` telemetry logs, and Perfetto traces (`v1.0-paper-freeze` through `v1.2-paper-freeze`, commit `812c646`) are hosted separately in the Zenodo artifact archive (`minimesh_artifacts_zenodo.tar.gz`) to keep this code repository lightweight.
+> **Frozen Experimental Artifacts (Zenodo):** The 285 SHA-256-verified raw JSON measurements, `macmon` telemetry logs, and Perfetto traces (`v1.0-paper-freeze` through `v1.2-paper-freeze`, commit `812c646`) are permanently archived on Zenodo at DOI [`10.5281/zenodo.24770264`](https://doi.org/10.5281/zenodo.24770264) (`minimesh_artifacts_zenodo.tar.gz`) to keep this code repository lightweight.
 
 ---
 
@@ -86,7 +87,7 @@ MINIMESH_BACKEND=mlx pytest -v
 
 ### 2. Verify the 285 Zenodo Artifacts & Regenerate Paper Metrics / Figures
 
-Download and extract `minimesh_artifacts_zenodo.tar.gz` from Zenodo into a local directory (e.g., `./artifacts`), then run:
+Download `minimesh_artifacts_zenodo.tar.gz` from Zenodo ([https://doi.org/10.5281/zenodo.24770264](https://doi.org/10.5281/zenodo.24770264)) and extract it into a local directory (e.g., `./artifacts`), then run:
 
 ```bash
 pip install -e ".[paper]"
