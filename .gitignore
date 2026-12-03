@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+*.json.gz
+/traces/*.json
+!/traces/sim_pack5_*.json
+
+# Machine-local operator inventories and tool state.
+/configs/cluster_detected.json
+/.agents/
+/.codex/
+/.aws/
+
+# Rebuildable exports contain the identity of the tagged source commit.
+/exports/paper_bundle_v1/
+/exports/MiniMesh_Paper_Bundle_v1.tar.gz
+/exports/MiniMesh_Paper_Bundle_v1.1_gate10.tar.gz
+/exports/MiniMesh_Paper_Bundle_v1.2_gate11.tar.gz

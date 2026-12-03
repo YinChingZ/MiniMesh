@@ -1,0 +1,60 @@
+{
+  "nodes": [
+    {
+      "alias": "mini01",
+      "status": "ok",
+      "data_host": "192.0.2.101",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small"
+    },
+    {
+      "alias": "mini02",
+      "status": "ok",
+      "data_host": "192.0.2.102",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small"
+    },
+    {
+      "alias": "mini03",
+      "status": "ok",
+      "data_host": "192.0.2.103",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small"
+    },
+    {
+      "alias": "mini04",
+      "tcp_outbound_only": true,
+      "status": "ok",
+      "data_host": "192.0.2.104",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small"
+    },
+    {
+      "alias": "mini05",
+      "status": "ok",
+      "data_host": "192.0.2.105",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small"
+    }
+  ]
+}

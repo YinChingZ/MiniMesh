@@ -1,0 +1,191 @@
+{
+  "ssh_config": "/dev/null",
+  "nodes": [
+    {
+      "alias": "mini01",
+      "status": "ok",
+      "data_host": "172.30.0.1",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.101",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.101"
+    },
+    {
+      "alias": "mini02",
+      "status": "ok",
+      "data_host": "172.30.0.2",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.102",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.102"
+    },
+    {
+      "alias": "mini03",
+      "status": "ok",
+      "data_host": "172.30.0.3",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.103",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.103"
+    },
+    {
+      "alias": "mini04",
+      "tcp_outbound_only": true,
+      "status": "ok",
+      "data_host": "172.30.0.4",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.104",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.104"
+    },
+    {
+      "alias": "mini05",
+      "status": "ok",
+      "data_host": "172.30.0.5",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.105",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.105"
+    },
+    {
+      "alias": "mini06",
+      "status": "ok",
+      "data_host": "172.30.0.6",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.106",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.106"
+    },
+    {
+      "alias": "mini07",
+      "status": "ok",
+      "data_host": "172.30.0.7",
+      "python312_path": "/path/to/minimesh/.venv/bin/python3.12",
+      "mlx_path": "/path/to/minimesh/.venv/lib/python3.12/site-packages/mlx",
+      "mlx_version": "0.32.2",
+      "mlx_lm_version": "0.32.0",
+      "mlx_lm_commit": "8f4dc363b291c2ee3abeece68bf69d4e0c64ed09",
+      "model_dir": "/path/to/models/small",
+      "ssh_host": "192.0.2.107",
+      "bind_data_host": true,
+      "switched_host": "192.0.2.107"
+    }
+  ],
+  "links": [
+    [
+      {
+        "node": "mini01",
+        "interface": "en2",
+        "address": "172.30.1.1/30"
+      },
+      {
+        "node": "mini02",
+        "interface": "en3",
+        "address": "172.30.1.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini02",
+        "interface": "en2",
+        "address": "172.30.2.1/30"
+      },
+      {
+        "node": "mini03",
+        "interface": "en3",
+        "address": "172.30.2.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini03",
+        "interface": "en2",
+        "address": "172.30.3.1/30"
+      },
+      {
+        "node": "mini04",
+        "interface": "en3",
+        "address": "172.30.3.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini04",
+        "interface": "en2",
+        "address": "172.30.4.1/30"
+      },
+      {
+        "node": "mini05",
+        "interface": "en2",
+        "address": "172.30.4.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini05",
+        "interface": "en4",
+        "address": "172.30.5.1/30"
+      },
+      {
+        "node": "mini06",
+        "interface": "en3",
+        "address": "172.30.5.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini06",
+        "interface": "en2",
+        "address": "172.30.6.1/30"
+      },
+      {
+        "node": "mini07",
+        "interface": "en3",
+        "address": "172.30.6.2/30"
+      }
+    ],
+    [
+      {
+        "node": "mini07",
+        "interface": "en2",
+        "address": "172.30.7.1/30"
+      },
+      {
+        "node": "mini01",
+        "interface": "en4",
+        "address": "172.30.7.2/30"
+      }
+    ]
+  ],
+  "peer_routing": "direct_or_switched"
+}
