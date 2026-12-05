@@ -3,6 +3,8 @@
 **Breaking Interconnect, DVFS, and Routing Walls for Distributed LLM Inference on Commodity Apple Silicon Clusters**
 
 [![arXiv](https://img.shields.io/badge/arXiv-2612.03838-b31b1b.svg)](https://arxiv.org/abs/2612.03838)
+[![HF Paper](https://img.shields.io/badge/%F0%9F%A4%97%20HF%20Paper-2612.03838-ffd21e.svg)](https://huggingface.co/papers/2612.03838)
+[![HF Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20HF%20Dataset-MiniMesh%20Artifacts-ffd21e.svg)](https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24770264.svg)](https://doi.org/10.5281/zenodo.24770264)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
@@ -46,7 +48,7 @@ minimesh-public/
 └── tests/                         # 296-test regression suite (CPU localhost + Apple Silicon MLX)
 ```
 
-> **Frozen Experimental Artifacts (Zenodo):** The 285 SHA-256-verified raw JSON measurements, `macmon` telemetry logs, and Perfetto traces (`v1.0-paper-freeze` through `v1.2-paper-freeze`, commit `812c646`) are permanently archived on Zenodo at DOI [`10.5281/zenodo.24770264`](https://doi.org/10.5281/zenodo.24770264) (`minimesh_artifacts_zenodo.tar.gz`) to keep this code repository lightweight.
+> **Frozen Experimental Artifacts (Zenodo & Hugging Face Mirror):** The 285 SHA-256-verified raw JSON measurements, `macmon` telemetry logs, and Perfetto traces (`v1.0-paper-freeze` through `v1.2-paper-freeze`, commit `812c646`) are permanently archived on Zenodo at canonical DOI [`10.5281/zenodo.24770264`](https://doi.org/10.5281/zenodo.24770264) (`minimesh_artifacts_zenodo.tar.gz`) and mirrored with an interactive manifest viewer on Hugging Face Datasets at [`GRANDPRINCESS/minimesh-experimental-artifacts`](https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts). To reproduce the exact `arXiv:2612.03838` paper baseline regardless of future development, check out tag `v1.2-paper-freeze`.
 
 ---
 
@@ -85,9 +87,22 @@ pip install -e ".[test,metal]"
 MINIMESH_BACKEND=mlx pytest -v
 ```
 
-### 2. Verify the 285 Zenodo Artifacts & Regenerate Paper Metrics / Figures
+### 2. Verify the 285 Frozen Artifacts & Regenerate Paper Metrics / Figures
 
-Download `minimesh_artifacts_zenodo.tar.gz` from Zenodo ([https://doi.org/10.5281/zenodo.24770264](https://doi.org/10.5281/zenodo.24770264)) and extract it into a local directory (e.g., `./artifacts`), then run:
+Download and extract `minimesh_artifacts_zenodo.tar.gz` from Zenodo ([https://doi.org/10.5281/zenodo.24770264](https://doi.org/10.5281/zenodo.24770264)) into `./artifacts` — **or** pull the byte-identical Hugging Face mirror directly:
+
+```python
+from datasets import load_dataset
+from huggingface_hub import snapshot_download
+
+# Inspect the 285-file manifest index table
+manifest = load_dataset("GRANDPRINCESS/minimesh-experimental-artifacts", split="train")
+
+# Download all 285 frozen files for full verification and figure regeneration
+snapshot_download("GRANDPRINCESS/minimesh-experimental-artifacts", repo_type="dataset", local_dir="./artifacts")
+```
+
+Then run:
 
 ```bash
 pip install -e ".[paper]"
