@@ -1,4 +1,4 @@
-"""Neural greedy draft with an evaluated, bounded prefix journal."""
+"""Neural greedy draft with an evaluated, bounded prefix history."""
 
 
 class JointDraft:
@@ -55,8 +55,8 @@ class JointDraft:
                 break
         return self.predictions[offset:end]
 
-    def commit(self, count, correction):
-        hit = count < len(self.inputs) and self.inputs[count] == correction
+    def commit(self, count, correction, *, allow_lookahead=True):
+        hit = allow_lookahead and count < len(self.inputs) and self.inputs[count] == correction
         self.stage.cache.commit_chain(count, keep_lookahead=hit)
         self.inputs = self.inputs[count:] if hit else []
         self.predictions = self.predictions[count:] if hit else []

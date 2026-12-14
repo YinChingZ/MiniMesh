@@ -422,7 +422,7 @@ def render(public, hist, long, draft, regression, preflight):
         "",
         "## D　回归与复现",
         "",
-        f"MINIMESH_BACKEND=mlx，使用 /tmp 中的 pytest {regression['pytest_version']}。{regression['passed']} 通过，0 失败，0 跳过。物理实验所用 Python 为 {os.environ.get("MINIMESH_PYTHON", sys.executable)}。",
+        f"MINIMESH_BACKEND=mlx，使用 /tmp 中的 pytest {regression['pytest_version']}。{regression['passed']} 通过，0 失败，0 跳过。物理实验所用 Python 为 {os.environ.get('MINIMESH_PYTHON', sys.executable)}。",
         "",
         "在仓库根目录用该解释器依次运行 scripts.run_gate10 的 A、C、B 子命令，传入同一新建原始数据目录，环境包含 PYTHONPATH=. 和 MINIMESH_BACKEND=mlx。命令外层使用 caffeinate -dimsu。scripts.analyze_gate10 计算汇总。",
         "",

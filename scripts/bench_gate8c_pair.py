@@ -105,8 +105,8 @@ def run(args, net, tracer, link=None):
             else:
                 x = layer(x, mask=None if linear or rows == 1 else "causal", cache=state)
             if capture and linear:
-                for journal, entry in zip(history, snapshots, strict=True):
-                    journal.append(entry)
+                for entries, entry in zip(history, snapshots, strict=True):
+                    entries.append(entry)
         cache.seq_len += rows
         cache.history.extend(history)
         be.eval(x, *cache.evaluation_state(), cache.history)

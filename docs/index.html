@@ -1,0 +1,1436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>MiniMesh v2.1 — Distributed Qwen4-35B-A3B on Seven 16 GB M4 Mac Minis</title>
+  <meta name="description" content="Breaking the unified-memory page-cache wall with Zero-RTT S1-Pipe2 PLE splitting and four-state Tail-Native MTP rollback across an idle 7 × 16 GiB Apple M4 Thunderbolt 4 ring.">
+  <meta property="og:title" content="MiniMesh v2.1 — Distributed Qwen4-35B-A3B on Seven 16 GB M4 Mac Minis">
+  <meta property="og:description" content="14.24 tok/s unified flagship (1.51×, 2.86 ms SSR), 13.54 tok/s Pub16-128 (1.63×), 2.10 s cold TTFT (−55.1%), 0 B swap at 32K, and 27.42 tok/s (−27.0% J/tok) at B=4.">
+  <meta property="og:type" content="article">
+  <meta property="og:image" content="assets/fig-v2-1-s1pipe2-architecture.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg: #ffffff;
+      --bg-subtle: #f6f6f4;
+      --fg: #111110;
+      --fg-body: #32322f;
+      --fg-muted: #75746e;
+      --border: rgba(17, 17, 16, 0.09);
+      --border-strong: rgba(17, 17, 16, 0.22);
+
+      --c-accent: #1d4ed8;
+      --c-accent-soft: #eff4ff;
+      --c-danger: #b91c1c;
+      --c-muted: #8a8880;
+      --c-stone: #cbc9c1;
+
+      --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0b0b0a;
+        --bg-subtle: #141413;
+        --fg: #f0efe9;
+        --fg-body: #c6c5be;
+        --fg-muted: #82817a;
+        --border: rgba(240, 239, 233, 0.09);
+        --border-strong: rgba(240, 239, 233, 0.24);
+        --c-accent: #60a5fa;
+        --c-accent-soft: rgba(96, 165, 250, 0.12);
+        --c-danger: #f87171;
+        --c-muted: #7c7b74;
+        --c-stone: #3a3936;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b0b0a;
+      --bg-subtle: #141413;
+      --fg: #f0efe9;
+      --fg-body: #c6c5be;
+      --fg-muted: #82817a;
+      --border: rgba(240, 239, 233, 0.09);
+      --border-strong: rgba(240, 239, 233, 0.24);
+      --c-accent: #60a5fa;
+      --c-accent-soft: rgba(96, 165, 250, 0.12);
+      --c-danger: #f87171;
+      --c-muted: #7c7b74;
+      --c-stone: #3a3936;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      -webkit-text-size-adjust: 100%;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg-body);
+      font-family: var(--font-sans);
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      font-size: 0.985rem;
+      line-height: 1.74;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .skip-link:focus {
+      position: fixed;
+      top: 1rem;
+      left: 1rem;
+      z-index: 100;
+      width: auto;
+      height: auto;
+      margin: 0;
+      padding: 0.45rem 0.9rem;
+      clip-path: none;
+      background: var(--fg);
+      color: var(--bg);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      text-decoration: none;
+    }
+
+    :focus-visible {
+      outline: 1.5px solid var(--fg);
+      outline-offset: 3px;
+    }
+
+    a {
+      color: var(--fg);
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.24em;
+      text-decoration-color: var(--border-strong);
+      transition: text-decoration-color 0.14s ease, color 0.14s ease;
+    }
+    a:hover {
+      text-decoration-color: var(--fg);
+    }
+
+    .shell {
+      max-inline-size: 1140px;
+      margin-inline: auto;
+      padding: clamp(2.5rem, 6vw, 5rem) clamp(1.25rem, 4vw, 2.5rem) 6rem;
+      display: grid;
+      grid-template-columns: 188px minmax(0, 840px);
+      justify-content: space-between;
+      gap: 3.5rem;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .shell {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+        padding-block-start: 1.5rem;
+      }
+    }
+
+    .rail {
+      position: sticky;
+      top: 3.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2rem;
+    }
+
+    @media (max-width: 960px) {
+      .rail {
+        position: static;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1.5rem;
+        padding-block-end: 1rem;
+        border-block-end: 1px solid var(--border);
+      }
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.45rem;
+      text-decoration: none;
+      color: var(--fg);
+    }
+    .brand-name {
+      font-weight: 600;
+      font-size: 0.96rem;
+      letter-spacing: -0.02em;
+    }
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--fg-muted);
+    }
+
+    .toc {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+    }
+    @media (max-width: 960px) {
+      .toc { display: none; }
+    }
+
+    .toc a {
+      display: block;
+      font-size: 0.81rem;
+      line-height: 1.4;
+      color: var(--fg-muted);
+      text-decoration: none;
+      transition: color 0.14s ease;
+    }
+    .toc a:hover,
+    .toc a.active { color: var(--fg); }
+    .toc a.active { font-weight: 500; }
+    .toc-num {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      margin-inline-end: 0.45rem;
+      opacity: 0.7;
+    }
+
+    .rail-links {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      padding-block-start: 1.2rem;
+      border-block-start: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+    }
+    @media (max-width: 960px) {
+      .rail-links {
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 0.5rem 1rem;
+        padding: 0;
+        border: none;
+      }
+    }
+    .rail-links a { color: var(--fg-muted); text-decoration: none; }
+    .rail-links a:hover { color: var(--fg); }
+
+    .theme-toggle {
+      align-self: flex-start;
+      appearance: none;
+      background: none;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 0.26rem 0.62rem;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--fg-muted);
+      cursor: pointer;
+    }
+    .theme-toggle:hover {
+      color: var(--fg);
+      border-color: var(--fg);
+    }
+
+    main { min-inline-size: 0; }
+
+    .doc-head { margin-block-end: 2.2rem; }
+
+    .dateline {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      margin: 0 0 0.9rem;
+    }
+
+    h1 {
+      font-size: clamp(1.95rem, 1.35rem + 2.2vw, 2.75rem);
+      font-weight: 500;
+      line-height: 1.13;
+      letter-spacing: -0.034em;
+      color: var(--fg);
+      margin: 0 0 1rem;
+      max-inline-size: 22ch;
+      text-wrap: balance;
+    }
+
+    .authors {
+      font-size: 0.88rem;
+      color: var(--fg-muted);
+      margin: 0;
+    }
+
+    .measure { max-inline-size: 66ch; }
+
+    .abstract {
+      margin-block: 1.8rem 2.2rem;
+      font-size: 1.04rem;
+      line-height: 1.72;
+      color: var(--fg);
+    }
+    .abstract p { margin: 0 0 1.05rem; }
+    .abstract p:last-child {
+      color: var(--fg-body);
+      font-size: 0.985rem;
+      margin-block-end: 0;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1.25rem 1.75rem;
+      padding-block: 1.45rem;
+      border-block: 1px solid var(--border-strong);
+      margin-block-end: 2.6rem;
+    }
+    @media (max-width: 720px) {
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(1.32rem, 1.1rem + 0.7vw, 1.68rem);
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      color: var(--fg);
+      line-height: 1.15;
+    }
+    .metric-lbl {
+      font-size: 0.81rem;
+      font-weight: 500;
+      color: var(--fg);
+      margin-block-start: 0.35rem;
+    }
+    .metric-sub {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--fg-muted);
+      margin-block-start: 0.16rem;
+    }
+
+    figure { margin: 2.5rem 0 2.9rem; }
+
+      .chart-box {
+      padding: 1.15rem 1.2rem 0.95rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+    }
+
+    .video-box {
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      overflow: hidden;
+      background: #0b0b0a;
+    }
+
+    .demo-video {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      background: #0b0b0a;
+    }
+
+    .inline-chart {
+      display: block;
+      width: 100%;
+      height: auto;
+      overflow: visible;
+    }
+
+    .svg-panel-title {
+      font-family: var(--font-sans);
+      font-size: 11.2px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      fill: var(--fg);
+    }
+    .svg-kicker {
+      font-family: var(--font-mono);
+      font-size: 8.8px;
+      letter-spacing: 0.04em;
+      fill: var(--fg-muted);
+    }
+    .svg-kicker-b {
+      font-family: var(--font-mono);
+      font-size: 9.2px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .svg-label-b {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .svg-small {
+      font-family: var(--font-sans);
+      font-size: 9.5px;
+    }
+    .svg-axis {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      fill: var(--fg-muted);
+    }
+    .svg-mono-b {
+      font-family: var(--font-mono);
+      font-size: 9.8px;
+      font-weight: 600;
+    }
+    .svg-mono-s {
+      font-family: var(--font-mono);
+      font-size: 9.1px;
+      font-weight: 600;
+    }
+    .svg-tiny {
+      font-family: var(--font-mono);
+      font-size: 8.3px;
+    }
+
+    figcaption {
+      margin-block-start: 0.75rem;
+      font-size: 0.83rem;
+      line-height: 1.6;
+      color: var(--fg-muted);
+      max-inline-size: 74ch;
+    }
+    .fig-tag {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--fg);
+      margin-inline-end: 0.45rem;
+    }
+
+    section.chapter {
+      min-inline-size: 0;
+      margin-block-start: 3.8rem;
+      padding-block-start: 2.2rem;
+      border-block-start: 1px solid var(--border);
+    }
+
+    h2 {
+      font-size: clamp(1.32rem, 1.15rem + 0.65vw, 1.62rem);
+      font-weight: 500;
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+      color: var(--fg);
+      margin: 0 0 1.1rem;
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+    }
+    .ch-num {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 400;
+      color: var(--fg-muted);
+      flex-shrink: 0;
+    }
+
+    p, ul, ol { margin: 0 0 1.2rem; }
+    strong { color: var(--fg); font-weight: 600; }
+    ul, ol { padding-inline-start: 1.2rem; }
+    li { margin-block-end: 0.5rem; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: var(--bg-subtle);
+      color: var(--fg);
+      padding: 0.12em 0.35em;
+      border-radius: 3px;
+    }
+
+    .spec-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem 2rem;
+      padding: 1rem 1.15rem;
+      background: var(--bg-subtle);
+      border-radius: 5px;
+      font-size: 0.84rem;
+      margin: 1.5rem 0 0.5rem;
+    }
+    @media (max-width: 640px) {
+      .spec-row { grid-template-columns: 1fr; }
+    }
+    .spec-row dt {
+      font-family: var(--font-mono);
+      font-size: 0.69rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      margin-block-end: 0.18rem;
+    }
+    .spec-row dd { margin: 0; line-height: 1.52; }
+
+    .table-wrap {
+      width: 100%;
+      min-inline-size: 0;
+      margin: 1.6rem 0 2rem;
+    }
+
+    table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+      font-variant-numeric: tabular-nums;
+      border-block: 1px solid var(--fg);
+    }
+
+    col.c-cfg  { width: 25%; }
+    col.c-ttft { width: 19%; }
+    col.c-dec  { width: 20%; }
+    col.c-eng  { width: 18%; }
+    col.c-par  { width: 18%; }
+
+    caption {
+      text-align: start;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      margin-block-end: 0.75rem;
+    }
+
+    th, td {
+      padding: 0.68rem 0.6rem;
+      text-align: start;
+      vertical-align: top;
+      border-block-end: 1px solid var(--border);
+      overflow-wrap: break-word;
+    }
+    th:first-child, td:first-child { padding-inline-start: 0; }
+    th:last-child, td:last-child { padding-inline-end: 0; }
+
+    thead th {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      border-block-end: 1px solid var(--border-strong);
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td { border-block-end: none; }
+
+    tbody th { font-weight: 400; color: var(--fg-body); line-height: 1.4; }
+    tbody tr.win th, tbody tr.win .cell-main.em { font-weight: 600; color: var(--fg); }
+    tbody tr.base th, tbody tr.base td, td.dim { color: var(--fg-muted); }
+
+    .cell-main {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.38;
+    }
+    tbody th .cell-main {
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+    }
+    .cell-sub {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      line-height: 1.38;
+      color: var(--fg-muted);
+      margin-block-start: 0.14rem;
+    }
+
+    @media (max-width: 680px) {
+      table { table-layout: auto; border-block-start: none; }
+      colgroup, thead { display: none; }
+      tr {
+        display: block;
+        padding: 0.8rem 0;
+        border-block-start: 1px solid var(--border-strong);
+      }
+      tbody th, td {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 1rem;
+        padding: 0.22rem 0;
+        border: none;
+      }
+      tbody th {
+        display: block;
+        margin-block-end: 0.35rem;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      td > div { text-align: end; }
+      td::before {
+        content: attr(data-label);
+        font-family: var(--font-mono);
+        font-size: 0.69rem;
+        text-transform: uppercase;
+        color: var(--fg-muted);
+        flex-shrink: 0;
+      }
+    }
+
+    .footnote-box {
+      padding-inline-start: 1rem;
+      border-inline-start: 1.5px solid var(--border-strong);
+      font-size: 0.9rem;
+      color: var(--fg-muted);
+      max-inline-size: 66ch;
+    }
+
+    pre {
+      background: var(--bg-subtle);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.95rem 1.15rem;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.79rem;
+      line-height: 1.62;
+      margin: 0.85rem 0 1.6rem;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; }
+
+    .bib-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-block-start: 1.6rem;
+    }
+    .bib-title {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+    }
+
+    .copy-btn {
+      appearance: none;
+      background: none;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 0.22rem 0.65rem;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--fg);
+      cursor: pointer;
+    }
+    .copy-btn:hover {
+      background: var(--fg);
+      color: var(--bg);
+    }
+    .copy-msg {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--fg-muted);
+      margin-inline-end: 0.5rem;
+    }
+
+    .doc-foot {
+      margin-block-start: 4rem;
+      padding-block-start: 1.5rem;
+      border-block-start: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem 1.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--fg-muted);
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <div class="shell">
+    <aside class="rail" aria-label="Document navigation">
+      <a href="#top" class="brand">
+        <span class="brand-name">MiniMesh</span>
+        <span class="brand-ver">v2.1</span>
+      </a>
+
+      <ul class="toc" id="toc-list">
+        <li><a href="#top" class="active"><span class="toc-num">00</span>Overview</a></li>
+        <li><a href="#demo"><span class="toc-num">▸</span>Live 1.0× Demo</a></li>
+        <li><a href="#memory-wall"><span class="toc-num">01</span>Page-Cache Wall</a></li>
+        <li><a href="#native-mtp"><span class="toc-num">02</span>Tail-Native MTP</a></li>
+        <li><a href="#scaling"><span class="toc-num">03</span>Prefill &amp; Batching</a></li>
+        <li><a href="#ledger"><span class="toc-num">04</span>2×2 Ledger</a></li>
+        <li><a href="#reproduce"><span class="toc-num">05</span>Reproduction</a></li>
+      </ul>
+
+      <div class="rail-links">
+        <a href="https://github.com/YinChingZ/MiniMesh" target="_blank" rel="noopener noreferrer">GitHub Repo ↗</a>
+        <a href="https://arxiv.org/abs/2612.03838" target="_blank" rel="noopener noreferrer">arXiv:2612.03838 ↗</a>
+        <a href="https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts" target="_blank" rel="noopener noreferrer">HF Artifacts ↗</a>
+        <a href="https://doi.org/10.5281/zenodo.24770264" target="_blank" rel="noopener noreferrer">Zenodo DOI ↗</a>
+      </div>
+
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch color theme">Dark</button>
+    </aside>
+
+    <main id="top">
+      <header class="doc-head">
+        <p class="dateline">December 2026 · Distributed MLX Systems Note · v2.1-paper-ready</p>
+        <h1 id="main-content" tabindex="-1">Distributed Qwen4-35B-A3B on Seven 16 GB M4 Mac Minis</h1>
+        <p class="authors">YinChing Zhao, YangKuang Ou, Kenny Gao, Yuanjie Wu</p>
+      </header>
+
+      <div class="abstract measure">
+        <p>
+          If you are buying new hardware today purely for 35B–70B local inference, buy a single 128 GB Mac Studio M4 Max (~$3,499, 546 GB/s)—not seven base Mac minis. We built MiniMesh because our school computer lab already had seven idle 16 GiB M4 Mac minis sitting unused ($0 new compute CapEx, wired into a closed 1-hop 11.01 Gbps Thunderbolt 4 ring).
+        </p>
+        <p>
+          More importantly, a tight 7 × 16 GiB unified-memory ring acts as a <strong>scale-invariant wind tunnel</strong> for any multi-node Apple Silicon cluster. Adapting <code>Qwen4-35B-A3B-oQ4e-mtp</code> (35.22 GB: 30 DeltaNet + 10 QSA sparse-attention layers, 256 routed experts, 4-stream residuals, an 11.92 GiB Layer-2 N-gram PLE table, 3D MRoPE vision, and a native 0.48 GiB MTP head) exposed four OS and architectural walls—and uniting Zero-RTT dual-node PLE splitting with cross-rank four-state Tail-Native MTP clears all 55 formal benchmark trials with <strong><code>0 B</code> swap</strong> and <strong><code>max_abs_diff = 0.0</code></strong>.
+        </p>
+      </div>
+
+      <section class="metrics" aria-label="Headline metrics">
+        <div>
+          <div class="metric-val">14.24 tok/s</div>
+          <div class="metric-lbl">Unified S1-Pipe2 + K=2</div>
+          <div class="metric-sub">1.51× orig-64 (n=5) · 2.86 ms SSR</div>
+        </div>
+        <div>
+          <div class="metric-val">13.54 tok/s</div>
+          <div class="metric-lbl">Pub16-128 Public Suite</div>
+          <div class="metric-sub">1.63× mean · 14.31 HumanEval</div>
+        </div>
+        <div>
+          <div class="metric-val">2.10 s / 32K</div>
+          <div class="metric-lbl">Zero-RTT PLE Split</div>
+          <div class="metric-sub">−55.1% cold TTFT · 0 B swap</div>
+        </div>
+        <div>
+          <div class="metric-val">27.42 tok/s</div>
+          <div class="metric-lbl">Micro-Batch (B=4)</div>
+          <div class="metric-sub">2.95× speed · −27.0% J/tok</div>
+        </div>
+      </section>
+
+      <dl class="spec-row">
+        <div>
+          <dt>Hardware &amp; Dual-Plane Fabric</dt>
+          <dd>7 × 16 GiB M4 Mac mini (112 GiB UMA, peak wired <code>11,608 &lt; 12,800 MiB</code>) · C<sub>7</sub> 1-hop TB4 (11.01 Gbps) + GigE (915 Mbps)</dd>
+        </div>
+        <div>
+          <dt>v2.1 Sealed Verification</dt>
+          <dd><code>.venv-qwen4</code> (MLX <code>0.32.5</code>, <code>mlx-lm</code> #2141, <code>mlx-vlm</code> <code>0.8.4</code>) · <code>10,538</code> SHA-256 files · <code>508+60</code> tests · <code>0 B</code> swap (55/55)</dd>
+        </div>
+      </dl>
+
+      <figure id="demo">
+        <div class="video-box">
+          <video class="demo-video" controls playsinline preload="metadata" poster="assets/studio-multimodal-chart.png">
+            <source src="assets/minimesh-v2-hero-60s.mp4" type="video/mp4">
+            <img src="assets/minimesh-v2-demo.gif" alt="Live 1.0x capture of MiniMesh Studio running Qwen4-35B-A3B across 7 x 16 GiB M4 Mac minis.">
+          </video>
+        </div>
+        <figcaption>
+          <span class="fig-tag">Live 1.0× Capture</span><strong>MiniMesh Studio on the 7 × 16 GiB M4 Ring (1080p60, No Speed-Up).</strong> Act 1: 3D MRoPE visual analysis of our 256-expert active-union curve with collapsible reasoning (<code>8.41 tok/s</code>, auto <code>K=0</code> for 3D MRoPE). Act 2: Unified <code>S1-Pipe2 + Tail-MTP (K=2)</code> streaming Python at <strong><code>16.11 tok/s</code></strong> (<code>TTFT 1.48 s</code>, <code>α = 95.7%</code>). Act 3: <code>4.98 s</code> 7-node <code>.venv-qwen4 → .venv</code> hot-switch — all with <code>7/7</code> live ring telemetry and <code>ΔSWAP 0 B</code>.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <div class="chart-box">
+<svg class="inline-chart" viewBox="0 0 920 338" role="img" aria-labelledby="svg1-title svg1-desc">
+  <title id="svg1-title">MiniMesh v2.1 Unified Ring Topology: Zero-RTT S1-Pipe2 + Tail-Native MTP (K=2)</title>
+  <desc id="svg1-desc">Seven 16 GiB M4 Mac minis in a 1-hop Thunderbolt 4 ring: mini01 and mini02 split 128 Layer-2 PLE shards 64/64 in RAM and piggyback 2,304 B/tok over Cable 1; mini07 runs a 0.48 GiB MTP head returning 8 to 24 B draft IDs with 2.86 ms cross-rank 4-state SSR commit over Cable 7.</desc>
+  <defs>
+    <marker id="arr-muted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--c-muted)"/>
+    </marker>
+    <marker id="arr-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--c-accent)"/>
+    </marker>
+    <marker id="arr-fg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--fg)"/>
+    </marker>
+  </defs>
+  <text x="4" y="16" class="svg-kicker">CONSTRAINT · 11.92 GiB (128 SHARDS) LAYER-2 N-GRAM PLE EXCEEDS ONE 16 GiB NODE'S 12,800 MiB WIRED CAP (12,838 MiB)</text>
+  <line x1="4" y1="27" x2="916" y2="27" stroke="var(--border)" stroke-width="1"/>
+  <rect x="4.0" y="44" width="108" height="128" rx="4" fill="var(--c-accent-soft)" stroke="var(--c-accent)" stroke-width="1.35"/>
+  <rect x="8.0" y="48" width="100" height="22" rx="2.5" fill="var(--c-accent)"/>
+  <text x="58.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="#ffffff">mini01</text>
+  <text x="58.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L0 + Vision</text>
+  <text x="58.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">PLE 0..63</text>
+  <text x="58.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">6.10 GiB RAM</text>
+  <text x="58.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">9.61 GiB</text>
+  <rect x="138.0" y="44" width="108" height="128" rx="4" fill="var(--c-accent-soft)" stroke="var(--c-accent)" stroke-width="1.35"/>
+  <rect x="142.0" y="48" width="100" height="22" rx="2.5" fill="var(--c-accent)"/>
+  <text x="192.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="#ffffff">mini02</text>
+  <text x="192.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L1–L3 (3L)</text>
+  <text x="192.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">PLE 64..127</text>
+  <text x="192.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">+ L2 Merge</text>
+  <text x="192.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">9.37 GiB</text>
+  <rect x="272.0" y="44" width="108" height="128" rx="4" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="276.0" y="48" width="100" height="22" rx="2.5" fill="var(--bg-subtle)"/>
+  <text x="326.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="var(--fg)">mini03</text>
+  <text x="326.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L4–L11 (8L)</text>
+  <text x="326.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">DeltaNet + QSA</text>
+  <text x="326.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">256E MoE</text>
+  <text x="326.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">6.14 GiB</text>
+  <rect x="406.0" y="44" width="108" height="128" rx="4" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="410.0" y="48" width="100" height="22" rx="2.5" fill="var(--bg-subtle)"/>
+  <text x="460.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="var(--fg)">mini04</text>
+  <text x="460.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L12–L19 (8L)</text>
+  <text x="460.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">DeltaNet + QSA</text>
+  <text x="460.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">256E MoE</text>
+  <text x="460.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">6.10 GiB</text>
+  <rect x="540.0" y="44" width="108" height="128" rx="4" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="544.0" y="48" width="100" height="22" rx="2.5" fill="var(--bg-subtle)"/>
+  <text x="594.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="var(--fg)">mini05</text>
+  <text x="594.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L20–L26 (7L)</text>
+  <text x="594.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">DeltaNet + QSA</text>
+  <text x="594.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">256E MoE</text>
+  <text x="594.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">5.68 GiB</text>
+  <rect x="674.0" y="44" width="108" height="128" rx="4" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="678.0" y="48" width="100" height="22" rx="2.5" fill="var(--bg-subtle)"/>
+  <text x="728.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="var(--fg)">mini06</text>
+  <text x="728.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L27–L34 (8L)</text>
+  <text x="728.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">DeltaNet + QSA</text>
+  <text x="728.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">256E MoE</text>
+  <text x="728.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">6.20 GiB</text>
+  <rect x="808.0" y="44" width="108" height="128" rx="4" fill="var(--bg-subtle)" stroke="var(--fg)" stroke-width="1.35"/>
+  <rect x="812.0" y="48" width="100" height="22" rx="2.5" fill="var(--fg)"/>
+  <text x="862.0" y="62.5" text-anchor="middle" class="svg-mono-b" fill="var(--bg)">mini07</text>
+  <text x="862.0" y="89" text-anchor="middle" class="svg-label-b" fill="var(--fg)">L35–L39 (5L)</text>
+  <text x="862.0" y="113" text-anchor="middle" class="svg-small" fill="var(--fg-body)">0.48 GiB MTP</text>
+  <text x="862.0" y="129" text-anchor="middle" class="svg-small" fill="var(--fg-body)">+ 515 MiB Emb</text>
+  <text x="862.0" y="157" text-anchor="middle" class="svg-mono-s" fill="var(--fg)">6.16 GiB</text>
+  <line x1="115.5" y1="108" x2="133.5" y2="108" stroke="var(--c-accent)" stroke-width="1.8" marker-end="url(#arr-accent)"/>
+  <text x="124.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">C1</text>
+  <line x1="249.5" y1="108" x2="267.5" y2="108" stroke="var(--c-muted)" stroke-width="1.2" marker-end="url(#arr-muted)"/>
+  <text x="258.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">C2</text>
+  <line x1="383.5" y1="108" x2="401.5" y2="108" stroke="var(--c-muted)" stroke-width="1.2" marker-end="url(#arr-muted)"/>
+  <text x="392.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">C3</text>
+  <line x1="517.5" y1="108" x2="535.5" y2="108" stroke="var(--c-muted)" stroke-width="1.2" marker-end="url(#arr-muted)"/>
+  <text x="526.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">C4</text>
+  <line x1="651.5" y1="108" x2="669.5" y2="108" stroke="var(--c-muted)" stroke-width="1.2" marker-end="url(#arr-muted)"/>
+  <text x="660.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">C5</text>
+  <line x1="785.5" y1="108" x2="803.5" y2="108" stroke="var(--c-muted)" stroke-width="1.2" marker-end="url(#arr-muted)"/>
+  <text x="794.5" y="100" text-anchor="middle" class="svg-mono-s" fill="var(--fg-muted)">C6</text>
+  <path d="M 862.0 175 L 862.0 198 L 58.0 198 L 58.0 177" fill="none" stroke="var(--fg)" stroke-width="1.25" stroke-dasharray="5 3.5" marker-end="url(#arr-fg)"/>
+  <text x="460" y="218" text-anchor="middle" class="svg-mono-s" fill="var(--fg)">Cable #7 (1-Hop TB4 Return) · 8–24 B draft IDs + cross-rank 4-state SSR commit (2.86 ms, 0 hidden states)</text>
+  <line x1="4" y1="238" x2="916" y2="238" stroke="var(--border)" stroke-width="1"/>
+  <text x="4" y="260" class="svg-kicker-b" fill="var(--c-accent)">01 · CABLE #1 ZERO-RTT PLE SPLIT</text>
+  <text x="4" y="283" class="svg-small" fill="var(--fg-body)">Piggybacks 2,304 B/tok partial PLE + 4 B ID</text>
+  <text x="4" y="302" class="svg-small" fill="var(--fg-muted)">→  −55.1% cold TTFT · −18.4% K=2 p99 · 0 B @ 32K</text>
+  <text x="308" y="260" class="svg-kicker-b" fill="var(--fg)">02 · CABLES #2–#6 (11.01 GBPS 1-HOP)</text>
+  <text x="308" y="283" class="svg-small" fill="var(--fg-body)">4-stream residual [B, L, 8192] = 16 KiB/tok</text>
+  <text x="308" y="302" class="svg-small" fill="var(--fg-muted)">→  TB4 beats GigE 1.21×–1.23× (−12.7 s @ 32K)</text>
+  <text x="612" y="260" class="svg-kicker-b" fill="var(--fg)">03 · UNIFIED S1-PIPE2 + TAIL-MTP (K=2)</text>
+  <text x="612" y="283" class="svg-small" fill="var(--fg-body)">14.24 tok/s orig-64 (1.51×) · 13.54 Pub16</text>
+  <text x="612" y="302" class="svg-small" fill="var(--fg-muted)">→  1.63× Pub16 · B=4: 27.42 tok/s (−27% J)</text>
+</svg>
+        </div>
+        <figcaption>
+          <span class="fig-tag">Figure 1</span><strong>Unified <code>S1-Pipe2 + Tail-MTP (K=2)</code> Ring Topology.</strong> Adjacent nodes <code>mini01</code> and <code>mini02</code> pin 64/64 shards of the 11.92 GiB Layer-2 PLE table in wired RAM (6.10 GiB each) and piggyback <code>2,304 B/tok + 4 B ID</code> onto Cable #1. Tail node <code>mini07</code> hosts the 0.48 GiB MTP head plus a 515.3 MiB <code>embed_tokens</code> copy, returning <code>8–24 B</code> draft IDs with <code>2.86 ms</code> cross-rank 4-state SSR commit over Cable #7.
+        </figcaption>
+      </figure>
+
+      <section class="chapter" id="memory-wall">
+        <div class="measure">
+          <h2><span class="ch-num">01</span>The 16 GiB Page-Cache Wall &amp; Zero-RTT PLE Splitting</h2>
+          <p>
+            All <code>11.92 GiB</code> (<code>12,207 MiB</code>, 128 shards) of Qwen4's N-gram Per-Layer Embeddings reside inside <strong>Layer 2</strong> alone. Placing that stage on a single 16 GiB Mac mini requires <code>12,838 MiB</code>, breaching macOS's <code>12,800 MiB</code> wired GPU ceiling.
+          </p>
+          <p>
+            Falling back to stock SSD <code>mmap</code> (<code>S2</code>) exposed two OS-level failures. On cold first-touch, <code>mincore</code> found only <code>126 / 781,652</code> PLE pages resident, triggering <strong>49,012 page-ins</strong> (<code>778.4 MiB</code> random SSD read, <code>2,618 ms</code> lookup) and inflating TTFT to <strong><code>4.686 s</code></strong>. Worse, at 32K context on TB4, <code>mini01</code> hit a <strong>+101.81 MiB swap burst</strong> and aborted—even though GPU wired memory was only <strong><code>7,407.7 MiB</code> (<code>7.23 GiB</code>)</strong>. Under unified memory, macOS file page cache from random <code>mmap</code> touches silently squeezes physical RAM from the OS side behind GPU telemetry's back.
+          </p>
+          <p>
+            <strong><code>S1-Pipe2</code></strong> slices the 40 layers as <code>[1, 3, 8, 8, 7, 8, 5]</code> and materializes the 128 PLE shards <code>64 / 64</code> in RAM across <code>mini01</code> and <code>mini02</code> (<code>6.10 GiB</code> each) at startup (<code>5.17 / 6.99 s</code> one-time load). During Layer 0, <code>mini01</code> looks up its local half and piggybacks the <code>2,304 B/tok</code> partial vector plus a <code>4 B</code> token ID inside the existing Cable #1 activation frame—adding <strong>zero extra network RTT</strong>. In the unified flagship 2×2 ablation (<code>n=5</code>), <code>S1-Pipe2</code> cuts cold first-touch TTFT by <strong>55.1%</strong> (<code>4.686 → 2.104 s</code>; system page-ins <code>49,012 → 1,151</code>, <code>−97.65%</code>, down to <code>206</code>), narrows <code>K=2</code> throughput SD 2.4×, cuts round p99 tail latency by <strong>18.4%</strong> (<code>412.9 → 337.1 ms</code>), and passes 32K across all paired trials with <strong><code>0 B</code> swap</strong>.
+          </p>
+        </div>
+
+        <figure>
+          <div class="chart-box">
+<svg class="inline-chart" viewBox="0 0 920 296" role="img" aria-labelledby="svg2-title svg2-desc">
+  <title id="svg2-title">Eliminating the 16 GiB UMA Page-Cache Wall in Unified MiniMesh v2.1</title>
+  <desc id="svg2-desc">Panel a: Flagship cold TTFT drops 55.1% from 4.69 s to 2.10 s (-97.7% page-ins). Panel b: 2x2 n=5 round p99 tail latency drops 16.8% at K=0 and 18.4% at K=2 (413 to 337 ms). Panel c: S2 mmap aborts at 32K with +101.8 MiB swap at 7.23 GiB wired while S1-Pipe2 completes with 0 B swap.</desc>
+  <defs>
+    <pattern id="diag-hatch" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="6" stroke="var(--c-danger)" stroke-width="1.5" stroke-opacity="0.55"/>
+    </pattern>
+  </defs>
+  <text x="28" y="22" class="svg-panel-title">a · Cold First-Touch TTFT (s)</text>
+  <line x1="38" y1="240.0" x2="270" y2="240.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="38" y1="177.3" x2="270" y2="177.3" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="180.8" text-anchor="end" class="svg-axis">2</text>
+  <line x1="38" y1="114.7" x2="270" y2="114.7" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="118.2" text-anchor="end" class="svg-axis">4</text>
+  <line x1="38" y1="52.0" x2="270" y2="52.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="55.5" text-anchor="end" class="svg-axis">6</text>
+  <rect x="58.0" y="175.2" width="48" height="64.8" fill="var(--c-stone)"/>
+  <rect x="58.0" y="93.2" width="48" height="82.0" fill="var(--c-danger)"/>
+  <text x="82" y="75.2" text-anchor="middle" class="svg-mono-s" fill="var(--c-danger)">4.69 s</text>
+  <text x="82" y="88.2" text-anchor="middle" class="svg-tiny" fill="var(--c-danger)">49k pg-in</text>
+  <text x="82" y="131.2" text-anchor="middle" class="svg-tiny" fill="#ffffff">PLE</text>
+  <text x="82" y="143.2" text-anchor="middle" class="svg-tiny" fill="#ffffff">2.62 s</text>
+  <rect x="132.0" y="174.1" width="48" height="65.9" fill="var(--c-accent)"/>
+  <text x="156" y="156.1" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">2.10 s</text>
+  <text x="156" y="169.1" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">−55.1%</text>
+  <rect x="204.0" y="177.1" width="48" height="62.9" fill="var(--fg)"/>
+  <text x="228" y="159.1" text-anchor="middle" class="svg-mono-s" fill="var(--fg)">2.01 s</text>
+  <text x="228" y="172.1" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">Warm n=5</text>
+  <text x="82" y="257" text-anchor="middle" class="svg-axis">S2 mmap</text>
+  <text x="82" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">Cold</text>
+  <text x="156" y="257" text-anchor="middle" class="svg-axis">Flagship</text>
+  <text x="156" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">Cold</text>
+  <text x="228" y="257" text-anchor="middle" class="svg-axis">Flagship</text>
+  <text x="228" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">Warm n=5</text>
+  <text x="324" y="22" class="svg-panel-title">b · 2×2 Round p99 Latency (ms, n=5)</text>
+  <line x1="336" y1="240.0" x2="574" y2="240.0" class="svg-grid" stroke="var(--border)" stroke-width="1"/>
+  <text x="328" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="336" y1="177.3" x2="574" y2="177.3" class="svg-grid" stroke="var(--border)" stroke-width="1"/>
+  <text x="328" y="180.8" text-anchor="end" class="svg-axis">180</text>
+  <line x1="336" y1="114.7" x2="574" y2="114.7" class="svg-grid" stroke="var(--border)" stroke-width="1"/>
+  <text x="328" y="118.2" text-anchor="end" class="svg-axis">360</text>
+  <line x1="336" y1="52.0" x2="574" y2="52.0" class="svg-grid" stroke="var(--border)" stroke-width="1"/>
+  <text x="328" y="55.5" text-anchor="end" class="svg-axis">540</text>
+  <rect x="344" y="58" width="8" height="8" fill="var(--c-stone)"/>
+  <text x="357" y="65.5" class="svg-tiny" fill="var(--fg-muted)">S2 SSD mmap</text>
+  <rect x="344" y="73" width="8" height="8" fill="var(--c-accent)"/>
+  <text x="357" y="80.5" class="svg-tiny" fill="var(--fg)">S1-Pipe2 In-RAM</text>
+  <rect x="368.0" y="158.5" width="28" height="81.5" fill="var(--c-stone)"/>
+  <rect x="400.0" y="172.2" width="28" height="67.8" fill="var(--c-accent)"/>
+  <text x="382.0" y="152.5" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">234</text>
+  <text x="414.0" y="155.2" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">195</text>
+  <text x="414.0" y="167.2" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">−16.8%</text>
+  <text x="398" y="257" text-anchor="middle" class="svg-axis">K=0</text>
+  <text x="398" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">1 tok/rnd</text>
+  <rect x="484.0" y="96.2" width="28" height="143.8" fill="var(--c-stone)"/>
+  <rect x="516.0" y="122.7" width="28" height="117.3" fill="var(--c-accent)"/>
+  <text x="498.0" y="90.2" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">413</text>
+  <text x="530.0" y="105.7" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">337</text>
+  <text x="530.0" y="117.7" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">−18.4%</text>
+  <text x="514" y="257" text-anchor="middle" class="svg-axis">MTP K=2</text>
+  <text x="514" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">2.4 tok/rnd</text>
+  <text x="626" y="22" class="svg-panel-title">c · 32K UMA Ceiling (GiB / 16 GiB Node)</text>
+  <line x1="638" y1="240.0" x2="912" y2="240.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="630" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="638" y1="160.8" x2="912" y2="160.8" stroke="var(--border)" stroke-width="1"/>
+  <text x="630" y="164.3" text-anchor="end" class="svg-axis">8</text>
+  <line x1="638" y1="116.3" x2="912" y2="116.3" stroke="var(--c-muted)" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="630" y="119.8" text-anchor="end" class="svg-axis">12.5</text>
+  <line x1="638" y1="81.7" x2="912" y2="81.7" stroke="var(--fg)" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="630" y="85.2" text-anchor="end" class="svg-axis">16</text>
+  <text x="910" y="75.7" text-anchor="end" class="svg-tiny" fill="var(--fg)">16.0 GiB Physical UMA</text>
+  <text x="910" y="110.3" text-anchor="end" class="svg-tiny" fill="var(--fg-muted)">12.5 GiB Wired Cap</text>
+  <rect x="659.0" y="168.4" width="54" height="71.6" fill="var(--c-stone)"/>
+  <rect x="659.0" y="81.7" width="54" height="86.7" fill="url(#diag-hatch)" stroke="var(--c-danger)" stroke-width="1"/>
+  <text x="686" y="207.2" text-anchor="middle" class="svg-tiny" fill="var(--fg)">7.23 GiB</text>
+  <rect x="651" y="90.5" width="70" height="17" rx="2.5" fill="var(--bg)" stroke="var(--c-danger)" stroke-width="0.9"/>
+  <text x="686" y="102.0" text-anchor="middle" class="svg-tiny" fill="var(--c-danger)">+102M SWAP</text>
+  <rect x="748.0" y="138.2" width="54" height="101.8" fill="var(--c-accent)"/>
+  <text x="775" y="186.1" text-anchor="middle" class="svg-mono-s" fill="#ffffff">10.29G</text>
+  <text x="775" y="200.1" text-anchor="middle" class="svg-tiny" fill="#ffffff">0 B swap</text>
+  <rect x="837.0" y="127.9" width="54" height="112.1" fill="var(--fg)"/>
+  <text x="864" y="180.9" text-anchor="middle" class="svg-mono-s" fill="var(--bg)">11.33G</text>
+  <text x="864" y="194.9" text-anchor="middle" class="svg-tiny" fill="var(--bg)">0 B swap</text>
+  <text x="686" y="257" text-anchor="middle" class="svg-axis">S2 mmap</text>
+  <text x="686" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">mini01 Abort</text>
+  <text x="775" y="257" text-anchor="middle" class="svg-axis">S1-Pipe2</text>
+  <text x="775" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">mini01 (64)</text>
+  <text x="864" y="257" text-anchor="middle" class="svg-axis">S1-Pipe2</text>
+  <text x="864" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">mini02 (64)</text>
+</svg>
+          </div>
+          <figcaption>
+            <span class="fig-tag">Figure 2</span><strong>Breaking the UMA Page-Cache Wall (v2.1 Unified Data).</strong> (a) Calibrated cold first-touch TTFT drops 55.1% (<code>4.69 → 2.10 s</code>). (b) Same-session 2×2 round p99 tail latency (<code>n=5</code>) drops 16.8% at <code>K=0</code> and 18.4% at <code>K=2</code> (<code>413 → 337 ms</code>). (c) Paired 32K runs complete with <code>0 B</code> swap (<code>mini01</code> <code>10.29 GiB</code>, <code>mini02</code> <code>11.33 GiB</code> wired).
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="native-mtp">
+        <div class="measure">
+          <h2><span class="ch-num">02</span>Unified Tail-Native MTP &amp; the 256-Expert Active-Union Law</h2>
+          <p>
+            Whereas <a href="https://arxiv.org/abs/2612.03838" target="_blank" rel="noopener noreferrer">MiniMesh v1</a> dedicated <code>mini01</code> to an external 0.8B draft model, v2.1 keeps all seven nodes on the target backbone. Tail node <code>mini07</code> hosts the native <code>0.48 GiB</code> MTP head plus a read-only <code>515.3 MiB</code> <code>embed_tokens</code> copy (<code>tie_word_embeddings = false</code>), returning only <code>8–24 B</code> of draft IDs over Cable #7. Cross-rank four-state Single-Pass Snapshot Rollback (SSR) rewinds 30 DeltaNet layers, 10 QSA caches, split Layer-2 PLE state (<code>[1,2]</code> ID history + <code>[1,9,8192]</code> conv), and the MTP cache atomically (`21/21` bitwise exact).
+          </p>
+          <p>
+            Naive serial verification with synchronous commit barriers burned <code>38.4–70.6 ms</code> per round and regressed to <code>6.59 tok/s</code> (<code>0.79×</code>). Uniting native batched <code>L = K+1</code> verification with zero-barrier Cable #7 commits and <code>S1-Pipe2</code> compresses SSR commit to <strong><code>2.859 ± 0.065 ms</code></strong>, lifting <code>orig-64</code> (<code>n=5</code>) to <strong><code>14.238 ± 0.070 tok/s</code></strong> (<strong><code>1.508×</code></strong> over <code>S1-Pipe2 K=0</code>; <strong><code>1.493×</code></strong> over <code>S2 K=0</code>; <code>41/41</code> stock blocks <code>max_abs_diff = 0.0</code>). Across the 16-prompt stratified public benchmark (<strong><code>Pub16-128</code></strong>), unified <code>S1-Pipe2 + MTP (K=2)</code> averages <strong><code>13.54 ± 1.44 tok/s</code> (<code>1.625×</code>, α = 76.2%)</strong>—peaking at <strong><code>14.31 ± 0.72 tok/s</code> (<code>1.685×</code>, α = 82.5%)</strong> on HumanEval and <strong><code>13.99 ± 2.03 tok/s</code> (<code>1.634×</code>)</strong> on GSM8K, with <strong><code>2,048 / 2,048</code> tokens matching same-shape stock MLX</strong> and identical <code>4/4</code> per-problem HumanEval sandbox execution outcomes.
+          </p>
+          <p>
+            Profiling all 40 MoE layers explains why <code>K=2</code> is a hard physical optimum: confirmed tokens plateau at <strong><code>2.370</code></strong> by <code>K=2</code>, while unique active experts per layer (across 256 top-8 experts) expand linearly from <code>8.00</code> (<code>L=1</code>) to <code>16.55</code> (<code>L=3</code>, <code>2.07×</code>) and <code>26.62</code> (<code>L=6</code>, <code>3.33×</code>).
+          </p>
+        </div>
+
+        <figure>
+          <div class="chart-box">
+<svg class="inline-chart" viewBox="0 0 920 296" role="img" aria-labelledby="svg3-title svg3-desc">
+  <title id="svg3-title">Tail-Native MTP Unified Flagship, 256-Expert Active-Union Law, and Pub16-128 Speedups</title>
+  <desc id="svg3-desc">Panel a: Unified v2.1 S1-Pipe2 + K=2 reaches 14.24 tok/s (1.51x, 2.86 ms SSR) over K-sweep and serial baseline. Panel b: Unique active experts grow from 8.0 to 26.6 while confirmed tokens saturate at 2.37 at K=2. Panel c: Pub16-128 stratified speedups average 13.54 tok/s (1.63x, peaking at 14.31 tok/s / 1.69x on HumanEval).</desc>
+  <text x="28" y="22" class="svg-panel-title">a · MTP Throughput (tok/s)</text>
+  <line x1="38" y1="228.1" x2="272" y2="228.1" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="231.6" text-anchor="end" class="svg-axis">4</text>
+  <line x1="38" y1="180.5" x2="272" y2="180.5" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="184.0" text-anchor="end" class="svg-axis">8</text>
+  <line x1="38" y1="132.9" x2="272" y2="132.9" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="136.4" text-anchor="end" class="svg-axis">12</text>
+  <line x1="38" y1="85.3" x2="272" y2="85.3" stroke="var(--border)" stroke-width="1"/>
+  <text x="30" y="88.8" text-anchor="end" class="svg-axis">16</text>
+  <polyline points="54.0,176.9 94.4,190.6 134.8,197.3 175.2,202.9 215.6,214.6 256.0,221.1" fill="none" stroke="var(--c-muted)" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <polyline points="54.0,176.7 94.4,140.1 134.8,129.6 175.2,143.3 215.6,151.4 256.0,159.0" fill="none" stroke="var(--c-accent)" stroke-width="2.0"/>
+  <rect x="51.5" y="174.4" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="54.0" cy="176.7" r="3.2" fill="var(--c-accent)"/>
+  <text x="54.0" y="257" text-anchor="middle" class="svg-axis">K=0</text>
+  <rect x="91.9" y="188.1" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="94.4" cy="140.1" r="3.2" fill="var(--c-accent)"/>
+  <text x="94.4" y="257" text-anchor="middle" class="svg-axis">K=1</text>
+  <rect x="132.3" y="194.8" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="134.8" cy="129.6" r="3.2" fill="var(--c-accent)"/>
+  <text x="134.8" y="257" text-anchor="middle" class="svg-axis">K=2</text>
+  <rect x="172.7" y="200.4" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="175.2" cy="143.3" r="3.2" fill="var(--c-accent)"/>
+  <text x="175.2" y="257" text-anchor="middle" class="svg-axis">K=3</text>
+  <rect x="213.1" y="212.1" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="215.6" cy="151.4" r="3.2" fill="var(--c-accent)"/>
+  <text x="215.6" y="257" text-anchor="middle" class="svg-axis">K=4</text>
+  <rect x="253.5" y="218.6" width="5" height="5" fill="var(--c-muted)"/>
+  <circle cx="256.0" cy="159.0" r="3.2" fill="var(--c-accent)"/>
+  <text x="256.0" y="257" text-anchor="middle" class="svg-axis">K=5</text>
+  <polygon points="134.8,100.8 140.3,106.3 134.8,111.8 129.3,106.3" fill="var(--fg)"/>
+  <text x="143.8" y="109.3" class="svg-mono-s" fill="var(--fg)">v2.1: 14.24 (1.51×)</text>
+  <line x1="100" y1="217" x2="130.8" y2="202.3" stroke="var(--c-danger)" stroke-width="0.9"/>
+  <text x="46" y="227" class="svg-tiny" fill="var(--c-danger)">Serial K=2: 6.59 (0.79×)</text>
+  <text x="44" y="62" class="svg-tiny" fill="var(--fg)">◆ v2.1 Unified S1-Pipe2+K=2 (n=5)</text>
+  <text x="44" y="75" class="svg-tiny" fill="var(--c-accent)">● Q4-R Batched K-Sweep</text>
+  <text x="320" y="22" class="svg-panel-title">b · Active Experts vs. Token Yield</text>
+  <line x1="330" y1="240.0" x2="580" y2="240.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="323" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="330" y1="175.9" x2="580" y2="175.9" stroke="var(--border)" stroke-width="1"/>
+  <text x="323" y="179.4" text-anchor="end" class="svg-axis">15</text>
+  <line x1="330" y1="111.8" x2="580" y2="111.8" stroke="var(--border)" stroke-width="1"/>
+  <text x="323" y="115.3" text-anchor="end" class="svg-axis">30</text>
+  <line x1="330" y1="52.0" x2="580" y2="52.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="323" y="55.5" text-anchor="end" class="svg-axis">44</text>
+  <rect x="338.5" y="205.8" width="27" height="34.2" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="352.0" y="225.9" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">8.0</text>
+  <text x="352.0" y="257" text-anchor="middle" class="svg-axis">K=0</text>
+  <text x="352.0" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=1</text>
+  <rect x="379.7" y="185.6" width="27" height="54.4" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="393.2" y="215.8" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">12.7</text>
+  <text x="393.2" y="257" text-anchor="middle" class="svg-axis">K=1</text>
+  <text x="393.2" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=2</text>
+  <rect x="420.9" y="169.3" width="27" height="70.7" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="434.4" y="207.6" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">16.6</text>
+  <text x="434.4" y="257" text-anchor="middle" class="svg-axis">K=2</text>
+  <text x="434.4" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=3</text>
+  <rect x="462.1" y="154.0" width="27" height="86.0" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="475.6" y="200.0" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">20.1</text>
+  <text x="475.6" y="257" text-anchor="middle" class="svg-axis">K=3</text>
+  <text x="475.6" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=4</text>
+  <rect x="503.3" y="140.4" width="27" height="99.6" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="516.8" y="193.2" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">23.3</text>
+  <text x="516.8" y="257" text-anchor="middle" class="svg-axis">K=4</text>
+  <text x="516.8" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=5</text>
+  <rect x="544.5" y="126.3" width="27" height="113.7" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <text x="558.0" y="186.1" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">26.6</text>
+  <text x="558.0" y="257" text-anchor="middle" class="svg-axis">K=5</text>
+  <text x="558.0" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">L=6</text>
+  <line x1="434.4" y1="82" x2="434.4" y2="167.3" stroke="var(--c-accent)" stroke-width="1" stroke-dasharray="3 3"/>
+  <polyline points="352.0,201.8 393.2,147.4 434.4,114.4 475.6,119.8 516.8,114.4 558.0,114.4" fill="none" stroke="var(--c-accent)" stroke-width="2.1"/>
+  <circle cx="352.0" cy="201.8" r="3.4" fill="var(--c-accent)"/>
+  <circle cx="393.2" cy="147.4" r="3.4" fill="var(--c-accent)"/>
+  <circle cx="434.4" cy="114.4" r="3.4" fill="var(--c-accent)"/>
+  <circle cx="475.6" cy="119.8" r="3.4" fill="var(--c-accent)"/>
+  <circle cx="516.8" cy="114.4" r="3.4" fill="var(--c-accent)"/>
+  <circle cx="558.0" cy="114.4" r="3.4" fill="var(--c-accent)"/>
+  <text x="441.4" y="103.4" class="svg-mono-s" fill="var(--c-accent)">Cap: 2.37 tok/rnd</text>
+  <text x="336" y="62" class="svg-tiny" fill="var(--fg-body)">□ Unique experts/layer (8.0 → 26.6)</text>
+  <text x="336" y="75" class="svg-tiny" fill="var(--c-accent)">● Confirmed tokens/round</text>
+  <text x="628" y="22" class="svg-panel-title">c · Pub16-128 Public Suite (tok/s)</text>
+  <line x1="638" y1="240.0" x2="912" y2="240.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="631" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="638" y1="181.2" x2="912" y2="181.2" stroke="var(--border)" stroke-width="1"/>
+  <text x="631" y="184.8" text-anchor="end" class="svg-axis">6</text>
+  <line x1="638" y1="122.5" x2="912" y2="122.5" stroke="var(--border)" stroke-width="1"/>
+  <text x="631" y="126.0" text-anchor="end" class="svg-axis">12</text>
+  <line x1="638" y1="63.8" x2="912" y2="63.8" stroke="var(--border)" stroke-width="1"/>
+  <text x="631" y="67.2" text-anchor="end" class="svg-axis">18</text>
+  <rect x="650.0" y="157.0" width="16" height="83.0" fill="var(--c-stone)"/>
+  <rect x="668.0" y="99.8" width="16" height="140.2" fill="var(--c-accent)"/>
+  <text x="676.0" y="83.8" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">14.3</text>
+  <text x="676.0" y="95.8" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.68×</text>
+  <text x="667.0" y="257" text-anchor="middle" class="svg-axis">HEval</text>
+  <rect x="704.0" y="157.6" width="16" height="82.4" fill="var(--c-stone)"/>
+  <rect x="722.0" y="103.0" width="16" height="137.0" fill="var(--c-accent)"/>
+  <text x="730.0" y="87.0" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">14.0</text>
+  <text x="730.0" y="99.0" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.63×</text>
+  <text x="721.0" y="257" text-anchor="middle" class="svg-axis">GSM8K</text>
+  <rect x="758.0" y="160.2" width="16" height="79.8" fill="var(--c-stone)"/>
+  <rect x="776.0" y="109.2" width="16" height="130.8" fill="var(--c-accent)"/>
+  <text x="784.0" y="93.2" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">13.4</text>
+  <text x="784.0" y="105.2" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.62×</text>
+  <text x="775.0" y="257" text-anchor="middle" class="svg-axis">MT-B</text>
+  <rect x="812.0" y="162.2" width="16" height="77.8" fill="var(--c-stone)"/>
+  <rect x="830.0" y="117.9" width="16" height="122.1" fill="var(--c-accent)"/>
+  <text x="838.0" y="101.9" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">12.5</text>
+  <text x="838.0" y="113.9" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.57×</text>
+  <text x="829.0" y="257" text-anchor="middle" class="svg-axis">CNN</text>
+  <rect x="866.0" y="159.3" width="16" height="80.7" fill="var(--c-stone)"/>
+  <rect x="884.0" y="107.5" width="16" height="132.5" fill="var(--fg)"/>
+  <text x="892.0" y="91.5" text-anchor="middle" class="svg-mono-s" fill="var(--fg)">13.5</text>
+  <text x="892.0" y="103.5" text-anchor="middle" class="svg-tiny" fill="var(--fg)">1.63×</text>
+  <text x="883.0" y="257" text-anchor="middle" class="svg-axis">All 16</text>
+  <rect x="776" y="55" width="8" height="8" fill="var(--c-stone)"/>
+  <text x="788" y="62.5" class="svg-tiny" fill="var(--fg-muted)">K=0</text>
+  <rect x="826" y="55" width="8" height="8" fill="var(--c-accent)"/>
+  <text x="838" y="62.5" class="svg-tiny" fill="var(--fg)">Unified K=2</text>
+</svg>
+          </div>
+          <figcaption>
+            <span class="fig-tag">Figure 3</span><strong>Unified Flagship MTP, 256-Expert Union &amp; Pub16-128.</strong> (a) Unified <code>S1-Pipe2 + K=2</code> reaches <code>14.24 ± 0.07 tok/s</code> (<code>2.86 ms</code> SSR). (b) Active expert union grows <code>3.33×</code> while token yield saturates at <code>2.370</code>. (c) Across <code>Pub16-128</code>, unified <code>K=2</code> delivers <code>1.57×–1.69×</code> speedups (<code>1.625×</code> aggregate, <code>2,048/2,048</code> exact).
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="scaling">
+        <div class="measure">
+          <h2><span class="ch-num">03</span>Paired Four-Stream Prefill, Micro-Batching &amp; Studio</h2>
+          <p>
+            In v1, single-stream residuals (<code>4 KiB/tok</code>) kept <code>PP=7</code> prefill compute-bound (GigE ≈ TB4). Qwen4's 4-stream gated residual quadruples inter-stage traffic to <code>16 KiB/tok</code>. In interleaved paired trials under <code>S1-Pipe2</code>, GigE wire share rises to <strong>22.07% / 33.22% / 34.30%</strong> across <code>4K / 16K / 32K</code> while 1-hop TB4 stays at <strong>3.88% / 6.36% / 7.03%</strong>, delivering paired Fieller 95%-CI speedups of <strong><code>1.232× [1.230, 1.234]</code></strong> (4K, <code>n=5</code>), <strong><code>1.219× [1.217, 1.221]</code></strong> (16K, <code>n=5</code>), and <strong><code>1.212× [1.209, 1.215]</code></strong> (32K, <code>n=3</code>: <code>72.49 → 59.80 s</code>, saving <strong>12.69 s</strong>).
+          </p>
+          <ul>
+            <li><strong>2D Latency–Efficiency Decode Pareto:</strong> Single-stream flagship <code>S1-Pipe2 + K=2</code> minimizes latency (<code>14.24 tok/s</code> at <code>0.161 J/tok</code>), whereas <code>S1-Pipe2</code> micro-batching (<code>B = 1 → 2 → 4</code>, <code>n=3</code>) scales aggregate throughput to <strong><code>27.42 ± 0.10 tok/s</code> (<code>2.949×</code>)</strong> while cutting pure decode GPU energy <strong>−27.0%</strong> (<code>0.111 → 0.081 J/tok</code>, <code>1,025 MHz</code> active GPU clock, <code>0 B</code> swap).</li>
+            <li><strong>32-Token Aligned L1 Prefix Cache + Flagship MTP:</strong> Pairing 32-token chunk-aligned L1 checkpoints directly with unified <code>S1-Pipe2 + K=2</code> preserves <strong>64/64 exact parity</strong> across turns while accelerating TTFT <strong><code>9.58×</code></strong> (<code>3.237 → 0.338 s</code>) and <strong><code>7.49×</code></strong> (<code>2.852 → 0.381 s</code>).</li>
+            <li><strong>MiniMesh Studio v2 Multimodal &amp; Dual-Venv Hot-Switch:</strong> Studio hosts the 3D MRoPE vision tower on <code>mini07</code> (reusing its read-only embedding replica, <code>32/32</code> real-image <code>0.0</code> parity; auto-stepping image turns to <code>K=0</code> while running text/code turns on unified <code>S1-Pipe2 + Tail-MTP K=2</code> at <code>14.7–16.1 tok/s</code>, <code>96/96</code> tokens &amp; <code>41/41</code> blocks <code>0.0</code> diff), 4-level <code>Reasoning Effort</code> (<code>off/low/high/xhigh</code>), OpenAI <code>image_url</code> + <code>tools</code>, and <strong>3.89–5.50 s</strong> 7-node <code>.venv ↔ .venv-qwen4</code> hot-switching (<code>0/7</code> orphan PIDs).</li>
+          </ul>
+        </div>
+
+        <figure>
+          <div class="chart-box">
+<svg class="inline-chart" viewBox="0 0 920 296" role="img" aria-labelledby="svg4-title svg4-desc">
+  <title id="svg4-title">Paired 4-Stream Prefill (Fieller 95% CI) and v2.1 Latency-Efficiency Pareto</title>
+  <desc id="svg4-desc">Panel a: Paired 4K/16K/32K prefill showing GigE wire share reaching 34.3% (72.5 s) vs 1-hop TB4 7.0% (59.8 s, 1.212x speedup, saving 12.7 s). Panel b: Unified Flagship K=2 reaches 14.24 tok/s at 0.161 J/tok, whereas B=4 micro-batching reaches 27.42 tok/s at 0.081 J/tok (-27.0% energy).</desc>
+  <text x="32" y="22" class="svg-panel-title">a · Paired 4-Stream Prefill TTFT (s, Fieller CI)</text>
+  <line x1="42" y1="240.0" x2="414" y2="240.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="34" y="243.5" text-anchor="end" class="svg-axis">0</text>
+  <line x1="42" y1="178.7" x2="414" y2="178.7" stroke="var(--border)" stroke-width="1"/>
+  <text x="34" y="182.2" text-anchor="end" class="svg-axis">30</text>
+  <line x1="42" y1="117.4" x2="414" y2="117.4" stroke="var(--border)" stroke-width="1"/>
+  <text x="34" y="120.9" text-anchor="end" class="svg-axis">60</text>
+  <line x1="42" y1="56.1" x2="414" y2="56.1" stroke="var(--border)" stroke-width="1"/>
+  <text x="34" y="59.6" text-anchor="end" class="svg-axis">90</text>
+  <rect x="69" y="214.2" width="36" height="25.8" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="69" y="206.8" width="36" height="7.3" fill="var(--c-muted)"/>
+  <text x="87.0" y="190.8" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">16.2s</text>
+  <text x="87.0" y="202.8" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">(22%)</text>
+  <rect x="111" y="214.1" width="36" height="25.9" fill="var(--c-accent-soft)" stroke="var(--c-accent)" stroke-width="1"/>
+  <rect x="111" y="213.1" width="36" height="1.0" fill="var(--c-accent)"/>
+  <text x="129.0" y="197.1" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">13.2s</text>
+  <text x="129.0" y="209.1" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.23×</text>
+  <text x="108" y="257" text-anchor="middle" class="svg-axis">4K (n=5)</text>
+  <text x="108" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">0 B swap</text>
+  <rect x="189" y="189.6" width="36" height="50.4" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="189" y="164.5" width="36" height="25.1" fill="var(--c-muted)"/>
+  <text x="207.0" y="148.5" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">36.9s</text>
+  <text x="207.0" y="160.5" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">(33%)</text>
+  <rect x="231" y="182.0" width="36" height="58.0" fill="var(--c-accent-soft)" stroke="var(--c-accent)" stroke-width="1"/>
+  <rect x="231" y="178.1" width="36" height="3.9" fill="var(--c-accent)"/>
+  <text x="249.0" y="162.1" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">30.3s</text>
+  <text x="249.0" y="174.1" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.22×</text>
+  <text x="228" y="257" text-anchor="middle" class="svg-axis">16K (n=5)</text>
+  <text x="228" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">0 B swap</text>
+  <rect x="309" y="142.7" width="36" height="97.3" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1"/>
+  <rect x="309" y="91.9" width="36" height="50.8" fill="var(--c-muted)"/>
+  <text x="327.0" y="75.9" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">72.5s</text>
+  <text x="327.0" y="87.9" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">(34%)</text>
+  <rect x="351" y="126.4" width="36" height="113.6" fill="var(--c-accent-soft)" stroke="var(--c-accent)" stroke-width="1"/>
+  <rect x="351" y="117.8" width="36" height="8.6" fill="var(--c-accent)"/>
+  <text x="369.0" y="101.8" text-anchor="middle" class="svg-mono-s" fill="var(--c-accent)">59.8s</text>
+  <text x="369.0" y="113.8" text-anchor="middle" class="svg-tiny" fill="var(--c-accent)">1.21×</text>
+  <text x="348" y="257" text-anchor="middle" class="svg-axis">32K (n=3)</text>
+  <text x="348" y="271" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">0 B swap</text>
+  <rect x="50" y="58" width="9" height="9" fill="var(--c-muted)"/>
+  <text x="64" y="66" class="svg-tiny" fill="var(--fg-muted)">GigE Wire Share (22% → 34%)</text>
+  <rect x="50" y="74" width="9" height="9" fill="var(--c-accent)"/>
+  <text x="64" y="82" class="svg-tiny" fill="var(--fg)">1-Hop TB4 Wire Share (4% → 7%)</text>
+  <text x="476" y="22" class="svg-panel-title">b · Throughput (tok/s) vs. GPU Energy (J/tok)</text>
+  <line x1="486" y1="233.0" x2="910" y2="233.0" stroke="var(--border)" stroke-width="1"/>
+  <text x="478" y="236.5" text-anchor="end" class="svg-axis">0.05</text>
+  <line x1="486" y1="163.4" x2="910" y2="163.4" stroke="var(--border)" stroke-width="1"/>
+  <text x="478" y="166.9" text-anchor="end" class="svg-axis">0.15</text>
+  <line x1="486" y1="93.8" x2="910" y2="93.8" stroke="var(--border)" stroke-width="1"/>
+  <text x="478" y="97.3" text-anchor="end" class="svg-axis">0.25</text>
+  <text x="495.8" y="257" text-anchor="middle" class="svg-axis">8</text>
+  <text x="593.5" y="257" text-anchor="middle" class="svg-axis">13</text>
+  <text x="691.2" y="257" text-anchor="middle" class="svg-axis">18</text>
+  <text x="788.9" y="257" text-anchor="middle" class="svg-axis">23</text>
+  <text x="886.6" y="257" text-anchor="middle" class="svg-axis">28</text>
+  <text x="698.0" y="272" text-anchor="middle" class="svg-tiny" fill="var(--fg-muted)">Aggregate Decode Throughput (tok/s, TB4)</text>
+  <polyline points="502.1,194.1 562.2,182.0 579.4,164.4 556.8,129.7 543.6,110.5 531.1,81.6" fill="none" stroke="var(--c-muted)" stroke-width="1.3" stroke-dasharray="3 3"/>
+  <circle cx="502.1" cy="194.1" r="2.8" fill="var(--c-muted)"/>
+  <circle cx="562.2" cy="182.0" r="2.8" fill="var(--c-muted)"/>
+  <circle cx="579.4" cy="164.4" r="2.8" fill="var(--c-muted)"/>
+  <circle cx="556.8" cy="129.7" r="2.8" fill="var(--c-muted)"/>
+  <circle cx="543.6" cy="110.5" r="2.8" fill="var(--c-muted)"/>
+  <circle cx="531.1" cy="81.6" r="2.8" fill="var(--c-muted)"/>
+  <polyline points="521.1,190.5 657.2,202.4 875.2,211.5" fill="none" stroke="var(--fg)" stroke-width="2.2"/>
+  <polygon points="521.1,185.5 526.1,190.5 521.1,195.5 516.1,190.5" fill="var(--fg)"/>
+  <polygon points="657.2,197.4 662.2,202.4 657.2,207.4 652.2,202.4" fill="var(--fg)"/>
+  <polygon points="875.2,206.5 880.2,211.5 875.2,216.5 870.2,211.5" fill="var(--fg)"/>
+  <circle cx="617.6" cy="155.9" r="5.2" fill="var(--c-accent)"/>
+  <text x="906" y="62" text-anchor="end" class="svg-tiny" fill="var(--c-accent)">● v2.1 Flagship S1-Pipe2+K=2 (n=5)</text>
+  <text x="906" y="76" text-anchor="end" class="svg-tiny" fill="var(--fg)">◆ v2.1 Micro-Batch B=1,2,4 (n=3)</text>
+  <text x="527.1" y="205.5" class="svg-tiny" fill="var(--fg-muted)">B=1 (9.3)</text>
+  <text x="539.1" y="84.6" class="svg-tiny" fill="var(--fg-muted)">K=5 (26.6 exp/L)</text>
+  <line x1="623.6" y1="151.9" x2="637.6" y2="137.9" stroke="var(--c-accent)" stroke-width="0.9"/>
+  <text x="640.6" y="130.9" class="svg-mono-s" fill="var(--c-accent)">Flagship K=2 · 14.24 tok/s</text>
+  <text x="640.6" y="142.9" class="svg-tiny" fill="var(--c-accent)">0.161 J/tok · 2.86 ms SSR</text>
+  <text x="657.2" y="220.4" text-anchor="middle" class="svg-tiny" fill="var(--fg-body)">B=2 · 16.26 tok/s (−15.3% J)</text>
+  <line x1="875.2" y1="189.5" x2="875.2" y2="204.5" stroke="var(--fg)" stroke-width="0.9"/>
+  <text x="879.2" y="175.5" text-anchor="end" class="svg-mono-s" fill="var(--fg)">B=4 · 27.42 tok/s (2.95×)</text>
+  <text x="879.2" y="187.5" text-anchor="end" class="svg-tiny" fill="var(--fg-muted)">0.081 J/tok (−27.0% · 1,025 MHz)</text>
+</svg>
+          </div>
+          <figcaption>
+            <span class="fig-tag">Figure 4</span><strong>Paired 4-Stream Prefill &amp; 2D Decode Pareto.</strong> (a) Interleaved paired trials with Fieller 95% CIs confirm 1.21×–1.23× prefill speedups over GigE, saving 12.69 s at 32K. (b) Unified <code>K=2</code> optimizes single-stream latency (<code>14.24 tok/s</code>) while <code>B=4</code> reaches <code>27.42 tok/s</code> at <code>0.081 J/tok</code> (−27.0%).
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="ledger">
+        <div class="measure">
+          <h2><span class="ch-num">04</span>Unified 2×2 Empirical Ledger &amp; Physical Boundaries</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <caption id="tbl-cap">Table 1 · Sealed MiniMesh v2.1 Measurements on 7 × 16 GiB M4 Mac Minis (1-Hop TB4, 0 B Swap Across All 55 Formal Q6.2 Trials)</caption>
+            <colgroup>
+              <col class="c-cfg">
+              <col class="c-ttft">
+              <col class="c-dec">
+              <col class="c-eng">
+              <col class="c-par">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Configuration</th>
+                <th scope="col">TTFT / SSR</th>
+                <th scope="col">Decode Speed</th>
+                <th scope="col">GPU Energy / p99</th>
+                <th scope="col">Swap &amp; Parity</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="base">
+                <th scope="row"><span class="cell-main">Frozen S2 Cold Touch</span><span class="cell-sub">SSD <code>mmap</code> · orig-64</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">4.686 s</span><span class="cell-sub">49,012 page-ins</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">8.37 tok/s</span><span class="cell-sub">2.62 s PLE stall</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.111 J/tok</span><span class="cell-sub">p99 403 ms</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">Aborts @ 32K</span><span class="cell-sub">+101.8 MiB swap</span></div></td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="cell-main">2×2: <code>S2 (K=0)</code></span><span class="cell-sub">Warm n=5 · orig-64</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">1.985 ± 0.008 s</span><span class="cell-sub">No speculation</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">9.54 ± 0.07 tok/s</span><span class="cell-sub">[9.45, 9.63] CI</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.100 J/tok</span><span class="cell-sub">p99 234.2 ms</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">0 B swap</span><span class="cell-sub">Same-session base</span></div></td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="cell-main">2×2: <code>S1-Pipe2 (K=0)</code></span><span class="cell-sub">64/64 RAM PLE · n=5</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">1.978 ± 0.008 s</span><span class="cell-sub">0-RTT Cable #1</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">9.44 ± 0.08 tok/s</span><span class="cell-sub">[9.34, 9.55] CI</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.111 J/tok</span><span class="cell-sub">p99 195 ms (−16.8%)</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">0 B @ 32K</span><span class="cell-sub">64/64 · diff 0.0</span></div></td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="cell-main">2×2: <code>S2 + MTP (K=2)</code></span><span class="cell-sub">mmap PLE + Tail-MTP · n=5</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">2.016 ± 0.015 s</span><span class="cell-sub">SSR 2.89 ms</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">14.06 ± 0.17 tok/s</span><span class="cell-sub">[13.85, 14.26] CI</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.146 J/tok</span><span class="cell-sub">p99 413 ± 34 ms</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">0 B @ orig-64</span><span class="cell-sub">α = 68.5%</span></div></td>
+              </tr>
+              <tr class="win">
+                <th scope="row"><span class="cell-main">2×2: <code>S1-Pipe2 + K=2</code></span><span class="cell-sub">Unified Flagship · n=5</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main em">2.10 s cold (−55%)</span><span class="cell-sub">2.01 s · SSR 2.86 ms</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main em">14.24 ± 0.07 tok/s</span><span class="cell-sub">1.51× [14.15, 14.33]</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.161 J/tok</span><span class="cell-sub">p99 337 ms (−18.4%)</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main em">0 B swap</span><span class="cell-sub">41/41 · diff 0.0</span></div></td>
+              </tr>
+              <tr class="win">
+                <th scope="row"><span class="cell-main"><code>Pub16-128</code> All 16</span><span class="cell-sub">Unified S1-Pipe2 + K=2</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">1.44 ± 0.95 s</span><span class="cell-sub">SSR 4.37 ms mean</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main em">13.54 ± 1.44 tok/s</span><span class="cell-sub">1.63× vs 8.25 · α=76%</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.150 J/tok</span><span class="cell-sub">vs 0.109 (K=0)</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main em">0 B swap</span><span class="cell-sub">2,048/2,048 exact</span></div></td>
+              </tr>
+              <tr class="win">
+                <th scope="row"><span class="cell-main"><code>Pub16-128</code> HumanEval</span><span class="cell-sub">Code generation (×4)</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">1.40 ± 0.67 s</span><span class="cell-sub">1-hop TB4</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main em">14.31 ± 0.72 tok/s</span><span class="cell-sub">1.69× vs 8.48 · α=83%</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0.143 J/tok</span><span class="cell-sub">vs 0.108 (K=0)</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main em">0 B swap</span><span class="cell-sub">4/4 sandbox match</span></div></td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="cell-main">Paired 32K Prefill</span><span class="cell-sub">TB4 vs. GigE (n=3 pairs)</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main em">59.8 vs 72.5 s</span><span class="cell-sub">1.21× [1.209, 1.215]</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">547.9 vs 452.0</span><span class="cell-sub">Prefill tok/s</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">7.0% vs 34.3%</span><span class="cell-sub">TTFT wire share</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">0 B swap</span><span class="cell-sub">11.33 GiB max wired</span></div></td>
+              </tr>
+              <tr class="win">
+                <th scope="row"><span class="cell-main"><code>S1-Pipe2</code> Batch (B=4)</span><span class="cell-sub">4 concurrent · n=3</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">6.82 s</span><span class="cell-sub">4-stream prefill</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main em">27.42 ± 0.10 tok/s</span><span class="cell-sub">2.95× vs 9.30 (B=1)</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main em">0.081 J/tok</span><span class="cell-sub">± 0.003 · −27.0%</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main em">0 B swap</span><span class="cell-sub">Same-B diff 0.0</span></div></td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="cell-main">L1 Cache + Studio</span><span class="cell-sub">32-tok L1+K=2 · MRoPE</span></th>
+                <td data-label="TTFT / SSR"><div><span class="cell-main">0.338–0.381 s</span><span class="cell-sub">7.49×–9.58× L1+K=2</span></div></td>
+                <td data-label="Decode Speed"><div><span class="cell-main">3.89 / 5.26 s</span><span class="cell-sub">7-node venv switch</span></div></td>
+                <td data-label="GPU Energy / p99"><div><span class="cell-main">0/7 orphans</span><span class="cell-sub">4 effort levels</span></div></td>
+                <td data-label="Swap &amp; Parity"><div><span class="cell-main">64/64 &amp; 32/32</span><span class="cell-sub">Image diff 0.0</span></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="footnote-box">
+          <strong>Physical Boundaries &amp; Cross-Kernel Exactness.</strong> We evaluate the 4-bit full-component <code>oQ4e-mtp</code> checkpoint (native BF16 requires ~112 GB weights alone). On 7 × 16 GiB nodes, <strong>32K</strong> is the verified zero-swap ceiling across both network planes, while <strong>64K</strong> hits genuine downstream KV/state swap on <code>mini05</code> (<code>+730.2 MiB</code> at <code>7.0 GiB</code> wired). Because native MLX <code>L=3</code> batched verification kernels accumulate floating-point reductions in a different order than <code>L=1</code> single-row kernels (<code>44.4%</code> greedy token overlap vs. <code>K=0</code> across 128-token chains), we verify <strong>100% exact token and logit parity (<code>max_abs_diff = 0.0</code>, <code>2,048/2,048</code> tokens on <code>Pub16-128</code>)</strong> against identical-shape single-node stock MLX plus matched HumanEval sandbox execution.
+        </p>
+      </section>
+
+      <section class="chapter" id="reproduce">
+        <div class="measure">
+          <h2><span class="ch-num">05</span>Reproduction &amp; Citation</h2>
+          <p>
+            Every chart and table entry is generated programmatically from the sealed <code>v2.1-paper-ready</code> archive (<code>10,538/10,538</code> verified SHA-256 records, commit <code>ee6f58b</code>), alongside the 285 frozen v1 artifacts on <a href="https://doi.org/10.5281/zenodo.24770264" target="_blank" rel="noopener noreferrer">Zenodo</a> and <a href="https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts" target="_blank" rel="noopener noreferrer">Hugging Face</a>. Most core probes (SSR exactness, 6–7 ms M4 DVFS sweep, 1-hop <code>PairSum</code>, and 2-hop macOS L3 cliff) also run on <strong>1–3 Macs</strong> via <code>REPLICATIONS.md</code>.
+          </p>
+        </div>
+
+        <pre><code>git clone https://github.com/YinChingZ/MiniMesh.git
+cd MiniMesh &amp;&amp; python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -e ".[test]" &amp;&amp; pytest -v</code></pre>
+
+        <div class="bib-bar">
+          <span class="bib-title">BibTeX · MiniMesh v1 Foundation</span>
+          <div>
+            <span id="copy-status" class="copy-msg" role="status" aria-live="polite"></span>
+            <button type="button" id="copy-bib-btn" class="copy-btn">Copy</button>
+          </div>
+        </div>
+        <pre><code id="bibtex-block">@misc{zhao2026minimesh,
+  title         = {MiniMesh: Breaking Interconnect, DVFS, and Routing Walls for Distributed LLM Inference on Commodity Apple Silicon Clusters},
+  author        = {YinChing Zhao and YangKuang Ou and Kenny Gao and Yuanjie Wu},
+  year          = {2026},
+  eprint        = {2612.03838},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.DC},
+  url           = {https://arxiv.org/abs/2612.03838}
+}</code></pre>
+
+        <footer class="doc-foot">
+          <span>MiniMesh · Apache-2.0 · MLX / mlx-lm / mlx-vlm</span>
+          <span>
+            <a href="https://github.com/YinChingZ/MiniMesh" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+            <a href="https://arxiv.org/abs/2612.03838" target="_blank" rel="noopener noreferrer">arXiv</a> ·
+            <a href="https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts" target="_blank" rel="noopener noreferrer">Hugging Face</a> ·
+            <a href="https://doi.org/10.5281/zenodo.24770264" target="_blank" rel="noopener noreferrer">Zenodo</a>
+          </span>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('theme-toggle');
+    const isDark = () => root.dataset.theme
+      ? root.dataset.theme === 'dark'
+      : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const syncThemeBtn = () => {
+      if (themeBtn) themeBtn.textContent = isDark() ? 'Light mode' : 'Dark mode';
+    };
+    syncThemeBtn();
+    if (themeBtn) {
+      themeBtn.addEventListener('click', () => {
+        root.dataset.theme = isDark() ? 'light' : 'dark';
+        syncThemeBtn();
+      });
+    }
+
+    const tocLinks = Array.from(document.querySelectorAll('#toc-list a'));
+    const targets = tocLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+    if ('IntersectionObserver' in window && targets.length) {
+      const io = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            const id = '#' + entry.target.id;
+            tocLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === id));
+          }
+        });
+      }, { rootMargin: '-18% 0px -72% 0px' });
+      targets.forEach(t => io.observe(t));
+    }
+
+    const copyBtn = document.getElementById('copy-bib-btn');
+    const copyStatus = document.getElementById('copy-status');
+    const bibBlock = document.getElementById('bibtex-block');
+    if (copyBtn && bibBlock) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(bibBlock.textContent);
+          copyStatus.textContent = 'Copied';
+          setTimeout(() => { copyStatus.textContent = ''; }, 2200);
+        } catch {
+          copyStatus.textContent = 'Copy manually';
+        }
+      });
+    }
+  </script>
+</body>
+</html>

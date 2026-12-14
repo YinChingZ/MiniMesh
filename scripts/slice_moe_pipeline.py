@@ -30,6 +30,8 @@ def write_tensor_file(path, entries):
 def checksums(directory):
     records = {}
     for file in sorted(directory.iterdir()):
+        if file.name == "SHA256.json":
+            continue
         with file.open("rb") as stream:
             records[file.name] = dict(size=file.stat().st_size, sha256=file_digest(stream, "sha256").hexdigest())
     (directory / "SHA256.json").write_text(json.dumps(records, indent=2))

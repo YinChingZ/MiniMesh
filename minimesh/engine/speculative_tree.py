@@ -244,7 +244,7 @@ class DraftConfidence:
 
 
 def supports_joint_chain(loader):
-    """Families sharing the native Qwen3.5 full and gated-delta cache journal."""
+    """Families sharing the native Qwen3.5 full and gated-delta cache history."""
     return loader.config.model_type.removesuffix("_text") in ("qwen3_5", "qwen3_5_moe")
 
 

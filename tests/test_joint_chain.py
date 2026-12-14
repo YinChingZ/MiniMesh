@@ -83,7 +83,7 @@ def test_adaptive_bounds(threshold, lo, hi):
         DraftConfidence(threshold, lo, hi)
 
 
-def test_adaptive_journal_applies_floor_and_rechecks_retained_rows():
+def test_adaptive_history_applies_floor_and_rechecks_retained_rows():
     from types import SimpleNamespace
     from minimesh.engine.joint_draft import JointDraft
     from minimesh.engine.speculative_tree import DraftConfidence
@@ -104,7 +104,7 @@ def test_adaptive_journal_applies_floor_and_rechecks_retained_rows():
     assert draft.propose(0, 4) == [1, 2, 3]
     assert not draft.policy.allows_prefetch(draft.confidences[-1])
     assert draft.policy.allows_prefetch(.55)
-    # An optimistic journal can contain rows after a new round's stop point.
+    # An optimistic history can contain rows after a new round's stop point.
     draft.extend(0, 5)
     before = reads.copy()
     assert draft.commit(1, 1)
@@ -163,7 +163,7 @@ def test_adaptive_rounds_match_independent_greedy_with_gated_prefetch(monkeypatc
 def test_moe_chain_restores_native_greedy_prefix_without_weight_access(keep):
     from time import perf_counter_ns
     from types import SimpleNamespace
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     from mlx import nn
     from mlx_lm.models.qwen3_5_moe import Model, ModelArgs
     from minimesh.engine.mlxlm_bridge import MLXLMShardAdapter

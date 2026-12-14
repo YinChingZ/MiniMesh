@@ -126,6 +126,7 @@ class PairPipeline:
         if _keepwarm_phase(config) != "off":
             self.warm_matrix = net.backend.zeros((_WARM_WIDTH, _WARM_WIDTH), "float16")
             net.backend.eval(self.warm_matrix)
+        self.warm_during_decode = self.warm_matrix is not None
         self.warm_enabled = _keepwarm_phase(config) == "all"
         self.diagnostics = []
         self.oracle = None
@@ -136,7 +137,7 @@ class PairPipeline:
         deadline = monotonic() + self.timeout
         if decode and self.warm_enabled and self.warm_matrix is not None and not future.done():
             # A long PP bubble drops M4 performance states. Stop immediately
-            # after the current small GPU submission when the input arrives.
+            # after the current small GPU dispatch when the input arrives.
             stop = min(deadline, monotonic() + 0.5)
             with _span(self.net, "bubble_wait", op="gpu_warm_wait", step=step, msg_type=kind.name):
                 while not future.done() and monotonic() < stop:
@@ -187,7 +188,7 @@ class PairChannel(JointChainChannel):
         net, cache = self.net, pipe.cache
         ch = _RoundChannel(net, step, self.timeout)
         request = net.backend.to_bytes(pipe.receive(net.rank - 1, step, MsgType.TREE_PROPOSAL, decode=True), "uint8")
-        pipe.warm_enabled = pipe.warm_matrix is not None
+        pipe.warm_enabled = pipe.warm_during_decode
         base, keep, rows = self.header.unpack_from(request)
         length = self.header.size + (4 * rows if net.rank == 1 else 0)
         if (len(request) != length or rows > depth + 1 or base != cache.seq_len - len(cache.history) + keep

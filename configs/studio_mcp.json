@@ -1,0 +1,30 @@
+{
+  "servers": {
+    "repo_docs": {
+      "enabled": true,
+      "command": "{python}",
+      "args": [
+        "-IBu",
+        "minimesh/studio/mcp_servers/repo_reader.py"
+      ]
+    },
+    "web_research": {
+      "enabled": true,
+      "command": "{python}",
+      "args": [
+        "-EsSBu",
+        "-m",
+        "minimesh.studio.mcp_servers.web_research"
+      ]
+    },
+    "local_memory": {
+      "enabled": true,
+      "command": "{python}",
+      "args": [
+        "-EsSBu",
+        "-m",
+        "minimesh.studio.mcp_servers.local_memory"
+      ]
+    }
+  }
+}

@@ -560,14 +560,15 @@ def _speculative_tail(net, pipe, prep, prompt, first, emitted, stats, delivered,
         stats["verification_rounds"] = len(stats["rounds"])
 
 
-def _joint_tail(net, pipe, opts, prompt, emitted, stats, delivered, draft, channel=None):
+def _joint_tail(net, pipe, opts, prompt, emitted, stats, delivered, draft, channel=None,
+                on_commit=None, stop_ids=(), prefix_offset=0):
     channel = channel or JointChainChannel(net, opts.timeout, ring=opts.ring_joint)
     step = 1000
     if net.rank:
         while channel.serve(pipe, step, opts.draft_depth):
             step += 1
         return
-    keep, base = 0, len(prompt)
+    keep, base = 0, prefix_offset + len(prompt)
     with ThreadPoolExecutor(1, thread_name_prefix="chain-prefetch") as pool:
         while len(emitted) < opts.decode_tokens:
             remaining = opts.decode_tokens - len(emitted)
@@ -591,6 +592,12 @@ def _joint_tail(net, pipe, opts, prompt, emitted, stats, delivered, draft, chann
             future = pool.submit(lookahead) if attempted or opts.confidence is None else None
             predictions = channel.predictions(step, depth + 1)
             output = verify_greedy_chain(candidates, predictions)
+            # The terminal prediction is visible to the caller, but only its
+            # preceding input rows belong to the live recurrent and KV state.
+            accepted = len(output) - 1
+            terminal = next((i for i, token in enumerate(output) if token in stop_ids), None)
+            if terminal is not None:
+                output = output[:terminal + 1]
             emitted.extend(output)
             delivered.append(perf_counter_ns())
             stop.set()
@@ -605,17 +612,21 @@ def _joint_tail(net, pipe, opts, prompt, emitted, stats, delivered, draft, chann
             keep = len(output)
             base += keep
             with _span(net, "kv_prune", op="draft_commit", step=step):
-                hit = draft.commit(keep, output[-1])
+                hit = draft.commit(keep, output[-1], allow_lookahead=terminal is None and len(emitted) < opts.decode_tokens)
             if attempted:
                 stats["prefetch_hits" if hit else "prefetch_misses"] += 1
                 next_depth = min(opts.draft_depth, opts.decode_tokens - len(emitted) - 1)
                 if hit and len(draft.predictions) >= next_depth:
                     stats["prefetch_ready_hits"] += 1
-            stats["accepted_tokens"] += keep - 1
+            accepted = min(accepted, keep)
+            stats["accepted_tokens"] += accepted
             stats["drafted_tokens"] += depth
             stats["rounds"].append(dict(proposed=candidates, predictions=predictions, emitted=output,
                                         leaf_confidence=leaf_confidence, prefetch=attempted))
             step += 1
+            stopped = on_commit(output, depth, accepted) if on_commit else False
+            if stopped or terminal is not None:
+                break
     for send in channel.dispatch(step, base, keep, []):
         send.result(opts.timeout)
     stats["verification_rounds"] = len(stats["rounds"])

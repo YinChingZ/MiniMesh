@@ -4,7 +4,7 @@ A proposal contains a u32 prefix length followed by (u32 token, i32 parent,
 u32 absolute position) records. A decision contains a u32 bonus token followed
 by one bit per node of this step's proposal, least significant bit first.
 Control integers use network byte order. The optional draft-law table carries
-an item size, u32 vocabulary width and exact little-endian IEEE rows. The
+an item size, u32 vocabulary width and exact little-endian floating-point rows. The
 outer frame carries the payload length.
 """
 

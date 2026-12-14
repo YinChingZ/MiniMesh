@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run as lab on mini01 in the operator's terminal, starting with the verified jumbo setup.
+# Run on mini01 in the operator's terminal, starting with the verified jumbo setup.
 # The benchmark runs without sudo. Only step2 prompts to change the TB interfaces.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

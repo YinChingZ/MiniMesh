@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MiniMesh Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside id="rail" class="rail" aria-label="Cluster and inference">
+      <header class="rail-head">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="2.6" r="1.7"/><circle cx="15.8" cy="5.4" r="1.7"/><circle cx="17.2" cy="11.6" r="1.7"/>
+            <circle cx="13.2" cy="16.6" r="1.7"/><circle cx="6.8" cy="16.6" r="1.7"/><circle cx="2.8" cy="11.6" r="1.7"/>
+            <circle cx="4.2" cy="5.4" r="1.7"/>
+          </svg>
+          <span class="brand-name">MiniMesh</span>
+          <span class="brand-tag">Studio</span>
+        </div>
+        <span id="status" class="status" role="status">Connecting</span>
+      </header>
+
+      <div class="rail-body">
+        <section class="group" aria-label="Model preset">
+          <div class="group-label">Model</div>
+          <div class="select-wrap">
+            <select id="preset" aria-label="Model preset"><option value="">Connecting…</option></select>
+          </div>
+          <div id="presetSpec" class="preset-spec"></div>
+        </section>
+
+        <section class="group" id="effortLabel" aria-label="Reasoning effort">
+          <div class="group-label">Reasoning effort <span id="effortHint" class="group-hint"></span></div>
+          <div id="effortSeg" class="segmented" role="group" aria-label="Reasoning effort level">
+            <button type="button" data-effort="off" aria-pressed="false">off</button>
+            <button type="button" data-effort="low" aria-pressed="false">low</button>
+            <button type="button" data-effort="high" aria-pressed="true" class="active">high</button>
+            <button type="button" data-effort="xhigh" aria-pressed="false">xhigh</button>
+          </div>
+          <select id="effort" class="sr-only" tabindex="-1" aria-hidden="true" disabled>
+            <option>off</option><option>low</option><option selected>high</option><option>xhigh</option>
+          </select>
+        </section>
+
+        <section class="group" aria-labelledby="hardware-heading">
+          <div class="group-label group-label-row">
+            <h2 id="hardware-heading">Cluster</h2>
+            <span id="live" class="live-count">—</span>
+          </div>
+          <div id="nodeLedger" class="ledger" role="list" aria-label="Wired memory per node"></div>
+          <div id="ledgerFoot" class="ledger-foot">TB4 ring · ΔSwap 0 B</div>
+        </section>
+
+        <section class="group" aria-label="Session parameters">
+          <div class="group-label">Session</div>
+          <label class="toggle" for="agent">
+            <span>Agent tools</span>
+            <input type="checkbox" id="agent" role="switch">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <label class="toggle" id="warmLabel" for="warm" hidden>
+            <span>Keep-warm</span>
+            <input type="checkbox" id="warm" role="switch" disabled>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <details id="settings" class="disclosure">
+            <summary>
+              <span>Parameters</span>
+              <span id="toolCount" class="tag">MCP · —</span>
+            </summary>
+            <div class="popover">
+              <label class="toggle" for="provenance">
+                <span>Draft highlight</span>
+                <input type="checkbox" id="provenance" role="switch">
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+              <label class="field" for="limit">
+                <span>Max tokens</span>
+                <input id="limit" form="composer" type="number" value="1536" min="1" max="4096" required>
+              </label>
+              <label class="field" for="k">
+                <span>Spec K</span>
+                <select id="k"></select>
+              </label>
+              <label class="sr-only" for="theme">Theme
+                <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+              </label>
+              <div class="inspector-heading"><span>MCP servers</span><small id="toolTotal"></small></div>
+              <div id="mcpList">Connecting…</div>
+              <button type="button" id="resetSandbox" class="ghost-btn wide" hidden>Reset Python sandbox</button>
+            </div>
+          </details>
+        </section>
+
+        <div hidden aria-hidden="true">
+          <svg id="ring" viewBox="0 0 286 214"></svg>
+          <div id="nodeStrip"></div>
+          <div id="memory"></div>
+          <strong id="watts">—</strong>
+          <strong id="clock">—</strong>
+          <h2 id="inference-heading">Inference</h2>
+          <span id="phase">Last turn</span>
+          <svg id="spark" viewBox="0 0 106 36"><polyline points=""/></svg>
+          <span id="acceptance">—</span>
+        </div>
+      </div>
+
+      <footer class="rail-foot">
+        <button type="button" id="clear" class="ghost-btn">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+          New session
+        </button>
+        <button type="button" id="themeToggle" class="icon-btn" aria-label="Switch color theme"></button>
+      </footer>
+    </aside>
+
+    <div id="railBackdrop" class="rail-backdrop" hidden></div>
+
+    <main class="main">
+      <section class="chat-pane" aria-label="Chat">
+        <header class="topbar" aria-label="Live request telemetry">
+          <button type="button" id="panel" class="icon-btn" aria-controls="rail" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></svg>
+          </button>
+          <div class="metrics">
+            <span id="context" class="metric" title="Context tokens used / capacity"></span>
+            <span id="ttft" class="metric" title="Time to first token"></span>
+            <span id="tps" class="metric metric-key" title="Decode throughput"></span>
+            <span id="prefill" class="metric" title="Resident KV prefix cache"></span>
+            <span id="topSwap" class="metric" title="Swap-out since preset start"></span>
+          </div>
+        </header>
+
+        <div id="conversation" class="scroll">
+          <div class="column">
+            <div id="legend" class="legend" hidden>
+              <span class="draft-key"><i></i>0.8B draft accepted</span>
+              <span class="target-key"><i></i>Target verified</span>
+            </div>
+
+            <section id="welcome" class="welcome">
+              <div class="eyebrow">7 × M4 Mac mini · 112 GiB unified memory · TB4 ring</div>
+              <h1>MiniMesh Studio</h1>
+              <p>Run a 35B model across seven Mac minis — with tools, vision and live cluster telemetry.</p>
+              <div id="starters" class="starters">
+                <button type="button" data-demo="cluster" disabled>
+                  <span class="category">Cluster</span>
+                  <strong>Inspect 7-node cluster telemetry</strong>
+                  <small>Live GPU power, clocks, wired memory and TB4 link state</small>
+                </button>
+                <button type="button" data-demo="python" disabled>
+                  <span class="category">Python sandbox</span>
+                  <strong>Plot TB4 vs. GigE latency</strong>
+                  <small>Run isolated Python and render an inline SVG chart</small>
+                </button>
+                <button type="button" data-demo="memory" disabled>
+                  <span class="category">Local memory</span>
+                  <strong>Save &amp; recall a project note</strong>
+                  <small>Store a note in coordinator SQLite and search it back</small>
+                </button>
+                <button type="button" data-demo="news" disabled>
+                  <span class="category">Web research</span>
+                  <strong>Find the latest MLX news</strong>
+                  <small>Summarize recent stories with sources and dates</small>
+                </button>
+              </div>
+            </section>
+
+            <div id="messages" class="turns"></div>
+          </div>
+        </div>
+
+        <div class="dock">
+          <div class="column">
+            <form id="composer" class="composer">
+              <div id="filePills" class="attachments" aria-label="Session files" hidden></div>
+              <div id="imagePills" class="attachments" aria-label="Attached images" hidden></div>
+              <textarea id="prompt" rows="1" aria-label="Message" maxlength="65536" placeholder="Ask the cluster anything…"></textarea>
+              <div class="composer-actions">
+                <div class="composer-left">
+                  <input type="file" id="imageInput" multiple hidden accept="image/png,image/jpeg,image/webp">
+                  <button type="button" id="attachImage" class="chip-btn" hidden>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.75" cy="6.5" r="1.1"/><path d="m2.5 11.5 3.25-3 2.5 2.25 2.25-2.25 3 2.75"/></svg>
+                    Image
+                  </button>
+                  <input type="file" id="fileInput" multiple hidden accept=".csv,.tsv,.json,.jsonl,.py,.md,.txt,.log,.tex">
+                  <button type="button" id="attach" class="chip-btn" title="Upload CSV or code files to this session">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 5.5 6.25 9.75a1.25 1.25 0 0 0 1.77 1.77l4.6-4.6a2.5 2.5 0 0 0-3.54-3.54l-4.6 4.6a3.75 3.75 0 0 0 5.3 5.3L13.5 9.5"/></svg>
+                    File
+                  </button>
+                </div>
+                <div class="composer-right">
+                  <span class="hint" aria-hidden="true">⇧↵ new line</span>
+                  <button type="button" id="stop" class="stop-btn" hidden>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg>
+                    Stop
+                  </button>
+                  <button id="send" class="send-btn" type="submit" disabled>Run <kbd>↵</kbd></button>
+                </div>
+              </div>
+            </form>
+            <div id="error" class="error-line" role="alert"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

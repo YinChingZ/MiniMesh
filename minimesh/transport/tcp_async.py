@@ -79,7 +79,7 @@ def _dial(address, deadline, source_host=None):
             backoff = min(0.5, 2 * backoff)
 
 
-def _open_pool(rank, endpoints, server, timeout, dial_order=None, source_host=None, one_mss_peers=(), peer_routes=None):
+def _open_pool(rank, endpoints, server, timeout, dial_order=None, source_host=None, one_mss_peers=(), peer_routes=None, connected_peers=None):
     size = len(endpoints)
     peers = {}
     deadline = time.monotonic() + timeout
@@ -88,9 +88,11 @@ def _open_pool(rank, endpoints, server, timeout, dial_order=None, source_host=No
         order = tuple(range(size) if dial_order is None else dial_order)
         if len(order) != size or set(order) != set(range(size)):
             raise ValueError("TCP dial order must be a permutation of the ranks")
+        if connected_peers is not None:
+            order = tuple(peer for peer in order if peer == rank or peer in connected_peers)
         position = order.index(rank)
         incoming = set(order[position+1:])
-        for index in range(size - 1):
+        for index in range(len(order) - 1):
             outbound = index < position
             if outbound:
                 peer = order[index]
@@ -201,11 +203,14 @@ class TCPTransport(TransportBackend):
     """
 
     def __init__(self, rank, endpoints, *, backend=None, tracer=None, listener=None,
-                 connect_timeout=30.0, dial_order=None, source_host=None, one_mss_peers=(), peer_routes=None):
+                 connect_timeout=30.0, dial_order=None, source_host=None, one_mss_peers=(), peer_routes=None, connected_peers=None):
         super().__init__(rank, len(endpoints), backend, tracer)
         bind = ("0.0.0.0", endpoints[rank][1]) if peer_routes is not None else endpoints[rank]
         server = listener if listener is not None else socket.create_server(bind)
-        self._sockets = _open_pool(rank, endpoints, server, connect_timeout, dial_order, source_host, one_mss_peers, peer_routes)
+        self._sockets = _open_pool(
+            rank, endpoints, server, connect_timeout, dial_order, source_host,
+            one_mss_peers, peer_routes, connected_peers,
+        )
         self._state_lock = threading.Lock()
         self._closing = threading.Event()
         self._inboxes = [_Inbox() for _ in endpoints]
@@ -264,6 +269,8 @@ class TCPTransport(TransportBackend):
 
     def _send_many(self, value, peers, step_id, mode, msg_type, group_size, feedback):
         kind = MsgType(msg_type)
+        for peer in peers:
+            self._check_connection(peer)
         with self._state_lock:
             if self._closing.is_set():
                 raise ConnectionError("transport is closed")
@@ -307,8 +314,13 @@ class TCPTransport(TransportBackend):
         finally:
             self._slots[peer].release()
 
+    def _check_connection(self, peer):
+        if peer != self.rank and peer not in self._sockets:
+            raise ValueError(f"rank {peer} is outside the configured TCP topology")
+
     def recv(self, src, step_id, *, msg_type=MsgType.DATA):
         self._check_rank(src)
+        self._check_connection(src)
         received = self._inboxes[src].recv((MsgType(msg_type), step_id))
         if self.backend.thread_local_graphs:
             return ConsumerFuture(received, self._decode)

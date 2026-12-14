@@ -10,7 +10,7 @@ from tests.test_gate7_ep_shards import make_checkpoint
 
 
 def test_stage_catalog_admits_global_plan_but_reads_only_its_own_payload(tmp_path):
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     source, stages = tmp_path/"source", tmp_path/"stages"
     build_fixture(source, family="qwen3_moe", quantized=True, expert_layout="stacked")
     slice_pipeline(source, stages, [2, 2])
@@ -46,7 +46,7 @@ def test_draft_rank_admits_same_catalog_without_any_target_weights(tmp_path):
 
 
 def test_shadow_delta_bytes_follow_the_profile_order(tmp_path):
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     from minimesh.engine.ep_shard import ep_directories, shadow_layout
     source, stages = tmp_path/"source", tmp_path/"shadows"
     make_checkpoint(source)

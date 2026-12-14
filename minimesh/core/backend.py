@@ -680,6 +680,22 @@ class MLXBackend(ArrayBackend):
     name = "mlx"
     thread_local_graphs = True
 
+    def greedy_token(self, logits):
+        return int(self._xp.argmax(logits, axis=-1).item())
+
+    def save_decode_logits(self, path, first, last, all_logits=None):
+        mx = self._xp
+        tensors = {"first": first.astype(mx.float32), "last": last.astype(mx.float32)}
+        if all_logits is not None:
+            tensors["all"] = mx.concatenate(all_logits, axis=1).astype(mx.float32)
+        mx.save_safetensors(str(path), tensors)
+
+    def release_allocator(self):
+        """Drain Metal work and release the process-local cache at rank teardown."""
+        self._xp.synchronize()
+        self._xp.clear_cache()
+        return self._xp.get_active_memory() + self._xp.get_cache_memory()
+
     def peak_allocator_bytes(self):
         read_peak = getattr(self._xp, "get_peak_memory", None)
         if read_peak is None:
@@ -821,7 +837,7 @@ class MLXBackend(ArrayBackend):
         """Batch the pinned decoder projections, exposing the carry after each delta step.
 
         Single-request, unpadded qwen3_5 inference. Fused delta kernels accept
-        projected rows and an FP32 carry. No decoder weights enter the journal.
+        projected rows and an FP32 carry. No decoder weights enter the history.
         """
         import mlx.nn as nn
         from mlx_lm.models.gated_delta import gated_delta_update
@@ -1037,6 +1053,560 @@ class MLXBackend(ArrayBackend):
         return self._xp.quantized_matmul(hidden, weight, self.cast(scales, "float32"),
                                          self.cast(offsets, "float32"), transpose=True,
                                          group_size=group_size, bits=bits)
+
+
+
+class Qwen4ResidentPLE:
+    """Read selected affine PLE ranges once, then gather on Metal."""
+
+    def __init__(self, mx, manifest, embedding, first, last):
+        import fcntl
+        import json
+
+        self.mx = mx
+        data = json.loads(manifest.read_text())
+        shards = data["shards"]
+        if (data["layout"] != "safetensors_ranges"
+                or data["quantization"] != {"bits": 4, "group_size": 32, "mode": "affine"}
+                or not 0 <= first < last <= len(shards)):
+            raise ValueError("expected contiguous affine Q4 PLE shards")
+        self.width = data["row_width"]
+        self.begin = shards[first]["row_start"]
+        self.end = shards[last - 1]["row_start"] + shards[last - 1]["row_count"]
+        offsets = embedding.ngram_heads_offsets.tolist()
+        sizes = embedding.ngram_heads_vocab_sizes.tolist()
+        self.heads = len(offsets)
+        self.tables = {}
+        root = manifest.parent / data["source_root"]
+        for head, (offset, size) in enumerate(zip(offsets, sizes, strict=True)):
+            start, stop = max(self.begin, offset), min(self.end, offset + size)
+            if start >= stop:
+                continue
+            tensors = []
+            for name, dtype, columns in (("weight", "<u4", self.width // 8),
+                                         ("scales", "<u2", self.width // 32),
+                                         ("biases", "<u2", self.width // 32)):
+                rows = np.empty((stop - start, columns), dtype=dtype)
+                stride = rows.strides[0]
+                written = 0
+                for shard in shards[first:last]:
+                    base = shard["row_start"]
+                    lo, hi = max(start, base), min(stop, base + shard["row_count"])
+                    if lo >= hi:
+                        continue
+                    tensor = shard[name]
+                    if tensor["shape"] != [shard["row_count"], columns]:
+                        raise ValueError("invalid Qwen4 PLE extent shape")
+                    target = memoryview(rows[lo - start:hi - start]).cast("B")
+                    with (root / tensor["file"]).open("rb") as stream:
+                        fcntl.fcntl(stream, fcntl.F_NOCACHE, 1)
+                        stream.seek(tensor["offset"] + (lo - base) * stride)
+                        if stream.readinto(target) != len(target):
+                            raise ValueError("short Qwen4 PLE extent")
+                    target.release()
+                    written += hi - lo
+                if written != stop - start:
+                    raise ValueError("incomplete Qwen4 PLE extent")
+                value = mx.asarray(rows, copy=True)
+                if name != "weight":
+                    value = value.view(mx.bfloat16)
+                mx.eval(value)
+                tensors.append(value)
+            self.tables[head] = (start, stop, *tensors)
+        self.incoming = None
+
+    def __call__(self, row_ids):
+        from time import perf_counter
+
+        started = perf_counter()
+        mx = self.mx
+        partial = self.incoming
+        first_head = min(self.tables)
+        result = [] if partial is None else [partial[..., h, :] for h in range(first_head)]
+        for head, (start, stop, weight, scales, biases) in self.tables.items():
+            ids = row_ids[..., head]
+            rows = mx.clip(ids - start, 0, stop - start - 1).astype(mx.int32)
+            values = mx.dequantize(weight[rows], scales[rows], biases[rows], group_size=32, bits=4)
+            if partial is not None and head < partial.shape[-2]:
+                # Select the original BF16 row, including its signed zero bits.
+                values = mx.where((ids < start)[..., None], partial[..., head, :], values)
+            result.append(values)
+        result = mx.stack(result, axis=-2)
+        if partial is not None:
+            mx.eval(result)
+            self.receiver_lookup_seconds = perf_counter() - started
+        return result
+
+
+class Qwen4Stage:
+    """Rank-local execution with the installed Qwen4 kernels and cache types."""
+
+    @staticmethod
+    def configure_resident_runtime(backend, rank):
+        if rank < 2:
+            # Leave physical memory for macOS and limit cached Metal allocations.
+            backend._xp.set_wired_limit((8192 + rank * 512) * 2**20)
+            backend._xp.set_cache_limit(64 * 2**20)
+
+    def __init__(self, directory, rank=None, ranges=None, *, weight_map=None, ple_manifest=None):
+        import json
+
+        import mlx.nn as nn
+        from mlx_vlm.models.base import project_logits
+        from mlx_vlm.models.qwen4_exp import language
+        from mlx_vlm.models.qwen4_exp.qwen4_exp import Model
+        from mlx_vlm.models.qwen4_moe.config import ModelConfig, TextConfig
+        from mlx_vlm.utils import load_model_weights
+
+        self.backend = MLXBackend()
+        self.mx = mx = self.backend._xp
+        self.native = language
+        self.project_logits = project_logits
+        self.array_cache = language.ArraysCache
+        config = json.loads((directory / "config.json").read_text())
+        self.pipe2 = None
+        if weight_map is None:
+            descriptor = json.loads((directory / "pp_stage.json").read_text())
+            if descriptor["format"] != "qwen4-pp-v1":
+                raise ValueError("unsupported Qwen4 stage format")
+            rank, ranges = descriptor["rank"], descriptor["layer_ranges"]
+            quantized_head = descriptor["quantized_head"]
+            active = directory / descriptor["files"]["active"]
+            weights = mx.load(str(active))
+            self.pipe2 = descriptor.get("pipe2")
+            if self.pipe2 and self.pipe2.get("shared_active"):
+                index = json.loads((directory / "model.safetensors.index.json").read_text())["weight_map"]
+                weights = {key: weights[key] for key, filename in index.items() if filename == active.name}
+            if ple_manifest is None and "ple" in descriptor["files"]:
+                ple_manifest = directory / "ple-store.json"
+        else:
+            index = json.loads((directory / "model.safetensors.index.json").read_text())["weight_map"]
+            quantized_head = "language_model.lm_head.scales" in index
+            # mx.load is lazy; only the selected stage's arrays are evaluated.
+            files = {}
+            weights = {}
+            for key, filename in weight_map.items():
+                if filename not in files:
+                    files[filename] = mx.load(str(directory / filename))
+                weights[key] = files[filename][key]
+
+        self.rank = rank
+        self.last = rank == len(ranges) - 1
+        start, end = ranges[rank]
+        if self.pipe2 is not None:
+            if ple_manifest is not None:
+                raise ValueError("resident PLE cannot be paired with an mmap manifest")
+            config["text_config"].pop("ple_storage", None)
+        elif ple_manifest is not None:
+            config["text_config"]["ple_storage"] = {"manifest": str(ple_manifest.resolve()), "cache_rows": 0}
+        model_config = ModelConfig.from_dict(config)
+        args = TextConfig.from_dict(config["text_config"])
+        model_config.text_config = args
+        self.hidden_width = args.hc_count * args.hidden_size
+        self.stream_count = args.hc_count
+        quantization = config.get("quantization")
+        head_quantization = None if quantization is None else quantization.get("language_model.lm_head", quantization)
+        self.invariant_decode = (
+            not quantized_head
+            or head_quantization is not None and head_quantization.get("mode", "affine") == "affine"
+            and head_quantization["bits"] in (4, 5, 8)
+            and args.hidden_size % 512 == 0 and args.vocab_size % 8 == 0
+        )
+
+        root = nn.Module()
+        root.config = model_config
+        root.language_model = text = nn.Module()
+        text.model = core = nn.Module()
+        core.layers = [nn.Module() for _ in range(start)]
+        self.layers = [language.Qwen4ExpDecoderLayer(args, i) for i in range(start, end)]
+        core.layers.extend(self.layers)
+        if rank == 0:
+            core.embed_tokens = nn.Embedding(args.vocab_size, args.hidden_size)
+        if self.last:
+            core.hyper_connection_mixer = language.Qwen4ExpGatedResidual(args, use_combine=False)
+            text.lm_head = nn.Linear(args.hidden_size, args.vocab_size, bias=False)
+        self.core = core
+        self.text = text
+        self.directory = directory
+        self.model_config = model_config
+        self.config_dict = config
+        self.vision = None
+        if self.pipe2 is not None and rank < 2:
+            if rank == 0:
+                embedding = language.Qwen4ExpNGramEmbedding(args, args.ple_embed_dim, 1, 0)
+            else:
+                embedding = self.layers[0].ple.ple_embedding
+            self.pipe2_tables = Qwen4ResidentPLE(
+                mx, directory / "ple-store.json", embedding, *self.pipe2["shards"],
+            )
+            embedding.ngram_embedding = self.pipe2_tables
+            self.pipe2_partial_heads = self.pipe2["left_heads"]
+            if rank == 0:
+                self.pipe2_embedding = embedding
+        if ple_manifest is not None or self.pipe2 is not None:
+            # External PLE storage owns the table and bypasses the FP8 sidecar.
+            weights = {key: value for key, value in weights.items()
+                       if ".ple.ple_embedding.ngram_embedding." not in key}
+        weights = Model.sanitize(root, weights)
+        load_model_weights(root, config, weights, directory, strict=True)
+        if self.last:
+            head = text.lm_head
+            actual = (
+                not isinstance(head, nn.QuantizedLinear)
+                or language._QWEN4_BATCH_INVARIANT_FORWARD.can_quantized_head(head)
+            )
+            if actual != self.invariant_decode:
+                raise ValueError("Qwen4 LM head dispatch differs from the pipeline contract")
+
+    def load_mtp(self):
+        import json
+
+        import mlx.nn as nn
+        from mlx_vlm.speculative.drafters.qwen4_exp_mtp.config import Qwen4ExpMTPConfig
+        from mlx_vlm.speculative.drafters.qwen4_exp_mtp.split import Qwen4ExpMTPSplitter
+        from mlx_vlm.utils import load_model_weights
+
+        if not self.last:
+            raise ValueError("only the tail stage can load MTP")
+        manifest = json.loads((self.directory / "pp_stage.json").read_text())
+        weights = self.mx.load(str(self.directory / manifest["files"]["mtp"]))
+        embed_prefix = "language_model.model.embed_tokens."
+        embedding = {key.removeprefix(embed_prefix): weights.pop(key)
+                     for key in list(weights) if key.startswith(embed_prefix)}
+        splitter = Qwen4ExpMTPSplitter()
+        weights = splitter.transform(weights, self.config_dict["text_config"], False)
+        config = Qwen4ExpMTPConfig(text_config=self.model_config.text_config)
+        model = splitter.draft_model_cls(config)
+        quantization = splitter.quantization_from_source(weights, self.config_dict)
+        load_model_weights(model, {"quantization": quantization} if quantization else {},
+                           weights, self.directory, strict=True)
+
+        args = config.text_config
+        target = nn.Module()
+        target.embed_tokens = nn.Embedding(args.vocab_size, args.hidden_size)
+        embed_quantization = {}
+        if "scales" in embedding:
+            quant = self.config_dict["quantization"]
+            embed_quantization = {"quantization": {
+                **quant, "embed_tokens": quant.get(embed_prefix[:-1], quant),
+            }}
+        load_model_weights(target, embed_quantization,
+                           {"embed_tokens." + key: value for key, value in embedding.items()},
+                           self.directory, strict=True)
+        target.lm_head = self.text.lm_head
+        return Qwen4TailMTP(self, model, target)
+
+    def begin_verification(self, caches, length, *, pipe2_state=None):
+        from mlx_vlm.speculative.cache_state import start_speculative_cache
+
+        indexes = [(cache, layer.self_attn.indexer.block_topk,
+                    layer.self_attn.indexer.compress_ratio,
+                    cache.index_block_keys, cache.index_block_ratio)
+                   for layer, cache in zip(self.layers, caches, strict=True) if not layer.is_linear]
+        tracked = caches if pipe2_state is None else [*caches, pipe2_state]
+        return start_speculative_cache(tracked, length), indexes
+
+    def commit_verification(self, caches, verification, retained, *, fast=False, pipe2_state=None):
+        transaction, indexes = verification
+        if fast and retained == transaction.length:
+            # Plain single-sequence caches already reference the full window's
+            # final tensors. Retire histories without re-slicing these tensors.
+            transaction.validate([retained])
+            tracked = caches if pipe2_state is None else [*caches, pipe2_state]
+            for cache in tracked:
+                if isinstance(cache, self.array_cache):
+                    cache._speculation = None
+            transaction._active = False
+            return
+        computed = [(cache.index_block_keys, cache.index_block_ratio) for cache, *_ in indexes]
+        transaction.commit(retained)
+        for (cache, budget, ratio, initial_keys, initial_ratio), (keys, _) in zip(
+            indexes, computed, strict=True,
+        ):
+            count = cache.offset // ratio
+            if not fast and count <= budget:
+                # L=1 dense decode leaves the prefill index untouched.
+                cache.index_block_keys = initial_keys
+                cache.index_block_ratio = initial_ratio
+            elif keys is not None and count:
+                cache.index_block_keys = keys[:, :, :count]
+                cache.index_block_ratio = ratio
+        if not fast:
+            self.mx.eval([cache.state for cache in caches])
+
+    def fresh_state(self):
+        return [
+            self.array_cache(size=4 if "ple" in layer else 2)
+            if layer.is_linear else self.native.QSAKVCache()
+            for layer in self.layers
+        ]
+
+    def snapshot(self, caches):
+        """Capture the committed prefix, including PLE history and QSA block keys."""
+        mx = self.mx
+        copies = []
+
+        def copy_state(value):
+            if isinstance(value, mx.array):
+                result = mx.array(value)
+                mx.eval(result)
+                return result
+            if isinstance(value, list):
+                return [copy_state(item) for item in value]
+            if isinstance(value, tuple):
+                return tuple(copy_state(item) for item in value)
+            return value
+
+        for cache, clone in zip(caches, self.fresh_state(), strict=True):
+            clone.state = copy_state(cache.state)
+            copies.append(clone)
+        return copies
+
+    def ple_stats(self):
+        return next(
+            (getattr(layer.ple.ple_embedding.ngram_embedding, "stats", None)
+             for layer in self.layers if "ple" in layer),
+            None,
+        )
+
+    def pipe2_prepare(self, ids, state):
+        mx = self.mx
+        ids = mx.array(ids, dtype=mx.int32)
+        partial = self.pipe2_embedding(ids, state)
+        mx.async_eval(partial)
+        return partial
+
+    def pipe2_pack(self, hidden, ids, partial, *, retained=None):
+        mx = self.mx
+        words = self._pipe2_metadata(ids, retained).view(mx.bfloat16)
+        return mx.concatenate((hidden, words, partial), axis=-1)
+
+    def _pipe2_metadata(self, ids, retained):
+        mx = self.mx
+        tokens = mx.array(ids, dtype=mx.int32)[..., None]
+        if retained is None:
+            return tokens
+        return mx.concatenate((tokens, mx.full(tokens.shape, retained, dtype=mx.int32)), axis=-1)
+
+    def pipe2_unpack(self, frame, ids, *, retained=None):
+        mx = self.mx
+        width = self.hidden_width
+        span = self.pipe2_partial_heads * self.pipe2_tables.width
+        payload = width + (2 if retained is None else 4)
+        if frame.shape != (len(ids), len(ids[0]), payload + span):
+            raise ValueError("invalid Qwen4 Pipe2 activation frame")
+        words = frame[..., width:payload].view(mx.int32)
+        if not mx.array_equal(words, self._pipe2_metadata(ids, retained)).item():
+            raise ValueError("Qwen4 Pipe2 activation metadata differs from the control frame")
+        return frame[..., :width], frame[..., payload:].reshape(
+            *frame.shape[:2], self.pipe2_partial_heads, self.pipe2_tables.width,
+        )
+
+    def vision_inputs(self, ids, pixels, grid, *, weight_map=None):
+        """Use the stock embedding merge and 3D indexing on the ingress rank."""
+        import mlx.nn as nn
+        from types import SimpleNamespace
+        from mlx_vlm.models.qwen4_exp.qwen4_exp import Model
+        from mlx_vlm.models.qwen4_exp.vision import VisionModel
+        from mlx_vlm.utils import load_model_weights
+
+        if self.rank != 0:
+            raise ValueError("only the ingress rank owns the vision tower")
+        if self.vision is None:
+            mx = self.mx
+            vision = nn.Module()
+            vision.config = self.model_config
+            vision.vision_tower = VisionModel(self.model_config.vision_config)
+            weights = {}
+            if weight_map is None:
+                weights = mx.load(str(self.directory / "vision.safetensors"))
+            else:
+                files = {}
+                for name, filename in weight_map.items():
+                    if filename not in files:
+                        files[filename] = mx.load(str(self.directory / filename))
+                    weights[name] = files[filename][name]
+            weights = Model.sanitize(vision, weights)
+            load_model_weights(vision, self.config_dict, weights, self.directory, strict=True)
+            self.vision = vision.vision_tower
+        rope_owner = SimpleNamespace(config=self.model_config)
+        language_model = SimpleNamespace(
+            model=self.core,
+            get_rope_index=lambda *args, **kwargs: self.native.LanguageModel.get_rope_index(rope_owner, *args, **kwargs),
+        )
+        model = SimpleNamespace(
+            config=self.model_config, vision_tower=self.vision, language_model=language_model,
+            merge_input_ids_with_image_features=Model.merge_input_ids_with_image_features,
+        )
+        mx = self.mx
+        features = Model.get_input_embeddings(model, mx.array(ids, dtype=mx.int32),
+                                               pixel_values=mx.array(pixels), image_grid_thw=mx.array(grid))
+        mx.eval(features.inputs_embeds, features.position_ids, features.rope_deltas)
+        return features.inputs_embeds, features.position_ids.tolist(), int(features.rope_deltas.item())
+
+    def forward(self, ids, hidden, caches, offset, *, project=True, positions=None, embeddings=None,
+                verification=False, capture_hidden=False, native_batch=False):
+        mx = self.mx
+        native = self.native
+        inputs = mx.array(ids, dtype=mx.int32)
+        batch, length = inputs.shape
+        if self.rank == 0:
+            embeddings = self.core.embed_tokens(inputs) if embeddings is None else embeddings
+            hidden = mx.tile(embeddings, (1, 1, self.stream_count))
+        elif hidden.shape != (batch, length, self.hidden_width) or hidden.dtype != mx.bfloat16:
+            raise ValueError("Qwen4 activation shape or dtype differs from the stage contract")
+
+        if positions is None:
+            position_ids = mx.broadcast_to(mx.arange(offset, offset + length)[None, :], (batch, length))
+        else:
+            position_ids = mx.array(positions, dtype=mx.int32)
+            if position_ids.shape != (3, batch, length):
+                raise ValueError("Qwen4 MRoPE position shape differs from the stage contract")
+        if verification and not native_batch and not self.invariant_decode:
+            return self._verify_native_rows(inputs, hidden, caches, position_ids, capture_hidden)
+
+        invariant = not native_batch and (length == 1 or verification) and self.invariant_decode
+        exact = native._QWEN4_BATCH_INVARIANT_FORWARD
+        attention = next((cache for cache, layer in zip(caches, self.layers) if not layer.is_linear), None)
+        recurrent = next((cache for cache, layer in zip(caches, self.layers) if layer.is_linear), None)
+        fa_mask = (native._create_qwen3_5_attention_mask if invariant
+                   else native._create_qwen4_exp_attention_mask)(hidden, attention)
+        ssm_mask = native._create_qwen3_5_ssm_mask(hidden, recurrent)
+        for layer, cache in zip(self.layers, caches, strict=True):
+            mask = ssm_mask if layer.is_linear else fa_mask
+            if invariant:
+                hidden = exact._layer(layer, hidden, inputs, mask, cache, position_ids)
+                mx.async_eval(hidden)
+            else:
+                hidden = layer(hidden, inputs, mask, cache, position_ids)
+
+        # Evaluate the transmitted tensor at the stage boundary.
+        mx.eval(hidden)
+        if not self.last:
+            return hidden
+        if not project:
+            return (None, hidden) if capture_hidden else None
+        if invariant:
+            mixed = exact._hyper_connection(self.core.hyper_connection_mixer, hidden)
+            result = exact._linear(self.text.lm_head, mixed)
+        else:
+            mixed = self.core.hyper_connection_mixer(hidden)
+            result = self.project_logits(mixed, self.text.lm_head, 0 if native_batch else 1)
+        mx.eval(result)
+        return (result, hidden) if capture_hidden else result
+
+
+    def _verify_native_rows(self, inputs, hidden, caches, positions, capture_hidden):
+        """Run one pipeline block with L=1 kernels for unsupported checkpoint heads.
+
+        Keep all positions local at each stage. The installed row-invariant
+        quantized path does not cover affine 6-bit projections. Using native
+        batched kernels there changes the outputs of single-token decode.
+        """
+        mx = self.mx
+        ids = [inputs[:, i:i+1] for i in range(inputs.shape[1])]
+        if self.rank == 0:
+            rows = [mx.tile(self.core.embed_tokens(token), (1, 1, self.stream_count)) for token in ids]
+        else:
+            rows = [hidden[:, i:i+1] for i in range(inputs.shape[1])]
+        for layer, cache in zip(self.layers, caches, strict=True):
+            mask_for = (self.native._create_qwen3_5_ssm_mask if layer.is_linear
+                        else self.native._create_qwen4_exp_attention_mask)
+            rows = [layer(row, token, mask=mask_for(row, cache), cache=cache,
+                          position_ids=positions[..., i:i+1])
+                    for i, (token, row) in enumerate(zip(ids, rows, strict=True))]
+        hidden = mx.concatenate(rows, axis=1)
+        mx.eval(hidden)
+        if not self.last:
+            return hidden
+        logits = mx.concatenate(
+            [self.text.lm_head(self.core.hyper_connection_mixer(row)) for row in rows], axis=1,
+        )
+        mx.eval(logits)
+        return (logits, hidden) if capture_hidden else logits
+
+
+class Qwen4TailMTP:
+    """Tail-local native drafter for a single greedy text sequence."""
+
+    def __init__(self, stage, model, target):
+        self.stage = stage
+        self.model = model
+        self.target = target
+        self.reset()
+
+    def reset(self):
+        self.model.reset(self.target)
+        self.pending = None
+        self.seed_hidden = None
+        self.draft_index = None
+        self.offset = 0
+
+    def snapshot(self):
+        mx = self.stage.mx
+        return tuple(mx.array(value) if isinstance(value, mx.array) else value
+                     for value in (*self.model._cache[0].state, self.pending, self.offset))
+
+    def restore(self, snapshot):
+        self.reset()
+        *state, self.pending, self.offset = snapshot
+        mx = self.stage.mx
+        self.pending = mx.array(self.pending) if self.pending is not None else None
+        self.model._cache[0].state = tuple(mx.array(value) if isinstance(value, mx.array) else value
+                                           for value in state)
+        self.model._next_position = self.model._cache[0].offset
+
+    def prefill(self, ids, hidden, bonus):
+        mx = self.stage.mx
+        tokens = ids[1:]
+        hiddens = hidden[:, :-1]
+        if self.pending is not None:
+            tokens = ids[:1] + tokens
+            hiddens = mx.concatenate((self.pending, hiddens), axis=1)
+        self.pending = hidden[:, -1:]
+        self.offset += len(ids)
+        if tokens:
+            self._append(tokens, hiddens)
+        if bonus is not None:
+            self._seed(bonus, self.pending)
+            self.pending = None
+
+    def _append(self, ids, hidden):
+        mx = self.stage.mx
+        return self.model._forward_tokens(mx.array([ids], dtype=mx.int32), hidden, mx.int32)
+
+    def _seed(self, token, hidden, *, sync=True):
+        mx = self.stage.mx
+        mixed, self.seed_hidden = self._append([token], hidden)
+        self.model._set_seed_from_hidden(mixed, None, True)
+        self.model._seed_hidden = self.seed_hidden
+        if sync:
+            mx.eval(self.model.draft_eval_state())
+        if self.model._cache[0].offset != self.offset or self.model._next_position != self.offset:
+            raise RuntimeError("Qwen4 MTP cache cursor diverged from the target")
+
+    def propose(self, bonus, k):
+        mx = self.stage.mx
+        cache = self.model._cache[0]
+        self.draft_index = (cache.index_block_keys, cache.index_block_ratio)
+        drafts = self.model.draft_block(bonus, self.seed_hidden, None, k + 1, None, greedy=True)
+        return [bonus, *drafts.tolist()[0]]
+
+    def settle(self, proposal, retained, reward, hidden, *, sync=True):
+        # Draft recurrence uses the MTP block's own HC output. Only target HC
+        # states are authoritative after verification, even for accepted IDs.
+        cache = self.model._cache[0]
+        trim = cache.offset - self.offset
+        if trim:
+            if cache.trim(trim) != trim:
+                raise RuntimeError("Qwen4 MTP could not rewind draft inputs")
+            cache.index_block_keys, cache.index_block_ratio = self.draft_index
+            self.model._next_position -= trim
+        self.draft_index = None
+        for i in range(retained - 1):
+            self._append([proposal[i + 1]], hidden[:, i:i + 1])
+        self.offset += retained
+        self._seed(reward, hidden[:, retained - 1:retained], sync=sync)
 
 
 def get_backend(name: str | None = None) -> ArrayBackend:

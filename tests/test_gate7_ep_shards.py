@@ -36,7 +36,7 @@ def make_checkpoint(directory):
 
 
 def test_stacked_primary_and_shadow_outputs_and_footprint(tmp_path):
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     from mlx_lm.models.activations import swiglu
 
     source, output = tmp_path / "src", tmp_path / "ranks"
@@ -119,7 +119,7 @@ def test_verified_receive_is_idempotent_and_rejects_wrong_rank(tmp_path):
 
 @pytest.mark.parametrize("tokens", [8, 32])
 def test_local_gather_matches_native_source_kernel_after_redistribution(tokens):
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     from mlx import nn
     from mlx_lm.models.switch_layers import SwitchGLU
     from minimesh.core.backend import get_backend

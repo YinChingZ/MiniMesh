@@ -277,7 +277,7 @@ class MLXLMShardAdapter:
 
 
 class NativePPCache:
-    """Native Metal state with an optional bounded speculative prefix journal."""
+    """Native Metal state with an optional bounded speculative prefix history."""
 
     def __init__(self, runtime, config, capacity, chain_window=0):
         self.chain_window, self.history = chain_window, []

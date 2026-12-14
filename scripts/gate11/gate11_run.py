@@ -71,7 +71,7 @@ def clocks(node):
 
 
 def macmon_path(node):
-    cmd = 'for bin in "${MINIMESH_MACMON_BIN:-}" "$(command -v macmon 2>/dev/null || true)" /opt/homebrew/bin/macmon /usr/local/bin/macmon; do if test -n "$bin" && test -x "$bin"; then echo "$bin"; exit; fi; done; exit 1'
+    cmd = 'for bin in /tmp/g9-macmon /tmp/g8d-macmon /opt/homebrew/bin/macmon; do if test -x "$bin"; then echo "$bin"; exit; fi; done; exit 1'
     return subprocess.check_output(SSH + [node, cmd], text=True, timeout=10).strip()
 
 
