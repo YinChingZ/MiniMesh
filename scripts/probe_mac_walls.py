@@ -7,7 +7,7 @@ model weight downloads:
      growth & lookup latency under random `mmap` vs. `F_NOCACHE` direct `pread`
      (simulating random Layer-2 PLE / engram table lookups).
   2. GPU Idle-Bubble DVFS Cliff (auto-enabled if `mlx` is installed): measures Metal
-     FP16 matmul latency inflation across 0 / 3 / 7 / 15 / 50 / 200 ms idle bubbles.
+     FP16 matmul latency inflation across 0 / 3 / 7 / 15 / 30 / 50 / 200 ms idle bubbles.
   3. Optional 2-3 Mac Link Probe (`--serve` / `--peer <ip>`, stdlib sockets):
      measures 4 MiB TCP throughput (Gbps) and 64 KiB RTT (us) across 1-hop vs. 2-hop
      Thunderbolt 4/5 or Ethernet links.
@@ -334,8 +334,10 @@ def format_replication_row(info: dict[str, Any], pc: dict[str, Any], dvfs: dict[
     if not dvfs.get("skipped"):
         g = dvfs["gaps"]
         r7 = g.get("7ms", {}).get("ratio_vs_0ms")
+        r30 = g.get("30ms", {}).get("ratio_vs_0ms")
+        r50 = g.get("50ms", {}).get("ratio_vs_0ms")
         r200 = g.get("200ms", {}).get("ratio_vs_0ms")
-        parts.append(f"DVFS 7ms `{r7}×` / 200ms `{r200}×`")
+        parts.append(f"DVFS 7ms `{r7}×` / 30ms `{r30}×` / 50ms `{r50}×` / 200ms `{r200}×`")
     if link:
         parts.append(f"Link `{link['bulk_gbps']} Gbps` / 64K RTT `{link['rtt_64k_median_us']} µs`")
     today = time.strftime("%Y-%m")
@@ -380,8 +382,8 @@ def main() -> None:
     if args.skip_dvfs:
         dvfs: dict[str, Any] = {"skipped": True, "reason": "--skip-dvfs"}
     else:
-        print("\n[2/2] Running GPU Idle-Bubble DVFS Sweep (0, 3, 7, 15, 50, 200 ms)...")
-        dvfs = run_dvfs_probe([0, 3, 7, 15, 50, 200])
+        print("\n[2/2] Running GPU Idle-Bubble DVFS Sweep (0, 3, 7, 15, 30, 50, 200 ms)...")
+        dvfs = run_dvfs_probe([0, 3, 7, 15, 30, 50, 200])
         if dvfs.get("skipped"):
             print(f"  Skipped ({dvfs['reason']}). Install mlx (`pip install mlx`) to test GPU DVFS.")
         else:
