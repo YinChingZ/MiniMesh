@@ -726,10 +726,10 @@
 
       <div class="abstract measure">
         <p>
-          If you are buying new hardware today purely for 35B–70B local inference, buy a single 128 GB Mac Studio M4 Max (~$3,499, 546 GB/s)—not seven base Mac minis. We built MiniMesh because our school computer lab already had seven idle 16 GiB M4 Mac minis sitting unused ($0 new compute CapEx, wired into a closed 1-hop 11.01 Gbps Thunderbolt 4 ring).
+          Frontier models always outgrow a single box. Running a 35.2 GB checkpoint across seven 16 GiB Mac minis (~2.8× single-node wired RAM) reproduces the <strong>exact same memory-pressure and interconnect ratio</strong> as serving DeepSeek-671B (~380 GB) across four 128 GB Mac Studios—or a 1T+ engram model across Mac Studio Ultras. Pooling seven existing idle lab M4 Mac minis ($0 new compute CapEx, wired into a 1-hop 11.01 Gbps Thunderbolt 4 ring) gives us a <strong>scale-invariant wind tunnel</strong> for multi-node Apple Silicon clusters.
         </p>
         <p>
-          More importantly, a tight 7 × 16 GiB unified-memory ring acts as a <strong>scale-invariant wind tunnel</strong> for any multi-node Apple Silicon cluster. Adapting <code>Qwen4-35B-A3B-oQ4e-mtp</code> (35.22 GB: 30 DeltaNet + 10 QSA sparse-attention layers, 256 routed experts, 4-stream residuals, an 11.92 GiB Layer-2 N-gram PLE table, 3D MRoPE vision, and a native 0.48 GiB MTP head) exposed four OS and architectural walls—and uniting Zero-RTT dual-node PLE splitting with cross-rank four-state Tail-Native MTP clears all 55 formal benchmark trials with <strong><code>0 B</code> swap</strong> and <strong><code>max_abs_diff = 0.0</code></strong>.
+          Adapting <code>Qwen4-35B-A3B-oQ4e-mtp</code> (30 DeltaNet + 10 QSA sparse-attention layers, 256 routed experts, 4-stream residuals, an 11.92 GiB Layer-2 N-gram PLE table, 3D MRoPE vision, and a native 0.48 GiB MTP head) exposed four OS and architectural walls that transfer directly up to <code>$40k+</code> multi-Studio clusters. Uniting Zero-RTT dual-node PLE splitting with cross-rank four-state Tail-Native MTP clears all 55 formal benchmark trials with <strong><code>0 B</code> swap</strong> and <strong><code>max_abs_diff = 0.0</code></strong>. <em>(If you are simply shopping for a single machine to run 35B–70B today, a single 128 GB Mac Studio M4 Max is naturally simpler.)</em>
         </p>
       </div>
 
@@ -1348,12 +1348,13 @@
         <div class="measure">
           <h2><span class="ch-num">05</span>Reproduction &amp; Citation</h2>
           <p>
-            Every chart and table entry is generated programmatically from the sealed <code>v2.1-paper-ready</code> archive (<code>10,538/10,538</code> verified SHA-256 records, commit <code>ee6f58b</code>), alongside the 285 frozen v1 artifacts on <a href="https://doi.org/10.5281/zenodo.24770264" target="_blank" rel="noopener noreferrer">Zenodo</a> and <a href="https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts" target="_blank" rel="noopener noreferrer">Hugging Face</a>. Most core probes (SSR exactness, 6–7 ms M4 DVFS sweep, 1-hop <code>PairSum</code>, and 2-hop macOS L3 cliff) also run on <strong>1–3 Macs</strong> via <code>REPLICATIONS.md</code>.
+            Every chart and table entry is generated programmatically from the sealed <code>v2.1-paper-ready</code> archive (<code>10,538/10,538</code> verified SHA-256 records, commit <code>ee6f58b</code>), alongside the 285 frozen v1 artifacts on <a href="https://doi.org/10.5281/zenodo.24770264" target="_blank" rel="noopener noreferrer">Zenodo</a> and <a href="https://huggingface.co/datasets/GRANDPRINCESS/minimesh-experimental-artifacts" target="_blank" rel="noopener noreferrer">Hugging Face</a>. You do not need 7 Macs to verify the underlying macOS / Apple Silicon walls: run the 60-second zero-download probe (<code>python3 scripts/probe_mac_walls.py</code>) on <strong>any 1–3 Macs</strong> (M1–M4, Air, Pro, or Studio) and log your output in <code>REPLICATIONS.md</code>.
           </p>
         </div>
 
-        <pre><code>git clone https://github.com/YinChingZ/MiniMesh.git
-cd MiniMesh &amp;&amp; python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+        <pre><code>git clone https://github.com/YinChingZ/MiniMesh.git &amp;&amp; cd MiniMesh
+python3 scripts/probe_mac_walls.py          # 60 s zero-download probe (1–3 Macs)
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
 pip install -e ".[test]" &amp;&amp; pytest -v</code></pre>
 
         <div class="bib-bar">

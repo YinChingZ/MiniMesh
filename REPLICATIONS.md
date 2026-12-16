@@ -6,6 +6,23 @@ We explicitly welcome **both confirmations and deviations**—especially on hard
 
 ---
 
+## 60-Second Zero-Setup Probe (Works on ANY 1–3 Macs, Stdlib-Only!)
+
+Want to test how **your** Mac (M1/M2/M3/M4, Pro/Max/Ultra, 16–512 GiB) handles macOS UMA `mmap` page-cache growth vs. `F_NOCACHE`, GPU idle-bubble DVFS downclocking, and 1-hop vs. 2-hop Thunderbolt links **without downloading any model weights**? Run one file:
+
+```bash
+# Single Mac (zero pip installs needed for UMA page-cache probe; auto-runs GPU DVFS if `mlx` is installed):
+python3 scripts/probe_mac_walls.py
+
+# Optional 2–3 Mac Thunderbolt 4/5 or LAN probe (run --serve on Node B, --peer <IP> on Node A):
+python3 scripts/probe_mac_walls.py --serve
+python3 scripts/probe_mac_walls.py --peer <node-b-ip>
+```
+
+It prints a ready-to-paste Markdown row for the table below!
+
+---
+
 ## Quick Probes You Can Run in 5–10 Minutes
 
 | Setup Needed | What It Tests | Command / Entrypoint | Reference on M4 16 GiB (`macOS 15.3.1`) |

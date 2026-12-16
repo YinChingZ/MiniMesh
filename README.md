@@ -11,7 +11,7 @@
 
 MiniMesh is a distributed MLX inference runtime and benchmark suite built by pooling **7 existing idle 16 GiB base-model Apple M4 Mac minis** (`112 GiB` total UMA, zero new compute CapEx) wired into a closed 1-hop Thunderbolt 4 ring ($C_7$, MTU 9000, **11.01 Gbps**) plus switched Gigabit Ethernet (**915 Mbps**).
 
-> **Why Pool Idle 16 GiB Lab Macs—and Why This Generalizes to Larger Mac Clusters:** Buying seven new base Mac minis purely for 35B–70B inference is *not* cheaper or faster than a single 128 GB Mac Studio M4 Max (`546 GB/s`). MiniMesh solves two real problems instead: **(1) Zero-CapEx pooling** of existing idle 16 GiB lab/office Macs that individually fail model admission, and **(2) scale-invariant systems design**—every wall we uncover here (macOS L3 TB4 collapse, UMA OS `mmap` page-cache squeeze, 4-stream residual bandwidth cliffs, and the 256-expert active-union `K=2` law) transfers directly to multi-node **Mac Studio M4 Max / Ultra clusters** serving 200B–671B+ frontier models.
+> **Why a 7 × 16 GiB Cluster Matters for *Every* Multi-Node Apple Silicon Setup (Scale-Model Wind Tunnel):** Running a 35.2 GB model across 16 GiB nodes (`~2.8×` single-node wired cap) hits the **exact same system scaling ratio** as serving DeepSeek-671B (`~380 GB`) across **4 × 128 GB Mac Studios** or a 1T+ engram/MoE model across **Mac Studio Ultras**. Every frontier model eventually outgrows a single box—and every wall MiniMesh isolates here (macOS L3 TB4 forwarding collapse, UMA OS `mmap` page-cache squeeze, 4-stream residual bandwidth cliffs, and the 256-expert active-union `K=2` law) is **scale-invariant**. *(For a single-box 35B–70B purchase today, a 128 GB Mac Studio M4 Max is of course simpler; we pooled 7 existing idle 16 GiB lab Macs at `$0` new compute CapEx as a low-cost wind tunnel to solve the exact walls facing `$40k+` multi-Studio clusters.)*
 
 - **New in MiniMesh v2.1 (`Qwen4-35B-A3B`, `v2.1-paper-ready`):** Unites **Zero-RTT `S1-Pipe2` PLE Splitting** with **Tail-Native MTP (`K=2`) + Cross-Rank 4-State SSR** on `Qwen4-35B-A3B-oQ4e-mtp` (`35.22 GB`, `0 B` swap across all `55` formal trials, `0.0` logits diff): **`14.24 ± 0.07 tok/s` (`1.51×`)** on `orig-64` (`n=5`, **`2.86 ms` SSR**, **`-55.1%` cold TTFT**, **`-18.4%` round `p99`**), **`13.54 ± 1.44 tok/s` (`1.625×`)** across `Pub16-128` (**`14.31 tok/s` / `1.685×` on HumanEval**, `2,048/2,048` exact), **`1.21×–1.23×` paired 4-stream TB4 prefill** (`0 B` swap at 32K), **`27.42 ± 0.10 tok/s` (`2.95×`) at `-27.0%` GPU energy (`B=4`)**, and **MiniMesh Studio** with 3D MRoPE vision, 4-level reasoning effort, and `3.89 s` dual-venv hot-switching. 👉 [**Read the full MiniMesh v2.1 Engineering Deep-Dive**](https://yinchingz.github.io/MiniMesh/)
 - **MiniMesh v1 Paper Baseline (`arXiv:2612.03838`):** Characterizes **three hardware/OS walls** on 7 × 16 GiB M4 Macs and reaches **`2.64×` over official `mlx.distributed` TB4 (`9.35 ± 0.11` vs. `3.55 tok/s`) with `-41.6%` lower decode GPU energy/tok** on 27B 8-bit dense (`23.63 ± 0.24 tok/s`, **`1.55×` over `PP=7`** on `Qwen3.6-35B-A3B` 4-bit across 7 × 16 GiB M4 nodes, `100%` within-topology bitwise parity). Frozen at tag `v1.2-paper-freeze` (commit `812c646`) with 285 SHA-256-verified raw artifacts on Zenodo & Hugging Face.
@@ -144,11 +144,15 @@ minimesh-public/
 
 ## Step-by-Step Reproduction
 
-### 1. Low-Barrier Reproduction on 1–3 Macs (No 7-Node Cluster Required)
+### 1. Low-Barrier Reproduction on 1–3 Macs (No 7-Node Cluster or Model Download Required)
 
 Most of MiniMesh's core hardware/OS walls and exactness invariants can be reproduced on **1 laptop** or **2–3 Macs with Thunderbolt cables** (M1–M4, Mac mini / MacBook / Mac Studio). We track independent community measurements—including deviations on M4 Pro/Max/Ultra or Thunderbolt 5—in [**`REPLICATIONS.md`**](REPLICATIONS.md):
 
 ```bash
+# (0) Fastest 60-second single-Mac probe (ZERO pip installs or model downloads!):
+#     Tests macOS UMA mmap vs. F_NOCACHE page-cache growth + GPU DVFS (if mlx installed) + optional --peer TB4/TB5 link
+python3 scripts/probe_mac_walls.py
+
 python3 -m venv .venv
 source .venv/bin/activate
 
